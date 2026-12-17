@@ -1,5 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application android:allowBackup="false" android:label="跑刀安全验证" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:usesCleartextTraffic="false">
+        <activity android:name=".PlanTransferActivity" android:exported="false" />
+        <activity android:name=".SimulationActivity" android:exported="false" />
         <activity android:name=".ActionDraftActivity" android:exported="false" />
         <activity android:name=".RouteDraftActivity" android:exported="false" />
         <activity android:name=".MainActivity" android:exported="true">

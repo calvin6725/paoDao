@@ -3,38 +3,63 @@ package com.paodao.safeprobe;
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.GestureDescription;
 import android.graphics.Path;
+import android.graphics.Rect;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.accessibility.AccessibilityEvent;
 
-/** Limited probe: one finite tap only, no scheduler, no game integration. */
+/** Fixed diagnostic gestures only. No playback, no cancellation guarantee. */
 public final class ProbeService extends AccessibilityService {
     private static ProbeService instance;
-    private boolean busy;
+    private final DispatchGate gate = new DispatchGate();
 
     @Override protected void onServiceConnected() { instance = this; }
     @Override public void onAccessibilityEvent(AccessibilityEvent event) { }
-    @Override public void onInterrupt() { busy = false; }
-    @Override public void onDestroy() { instance = null; busy = false; super.onDestroy(); }
-
-    static boolean available() { return instance != null; }
+    @Override public void onInterrupt() { gate.lock(); }
+    @Override public void onDestroy() { if (instance == this) instance = null; gate.lock(); super.onDestroy(); }
+    static boolean available() { return instance != null && !instance.gate.locked(); }
+    static boolean isBusy() { return instance != null && instance.gate.busy(); }
+    static void activityPaused() { if (instance != null && instance.gate.busy()) instance.gate.lock(); }
+    /** Blocks future dispatches on this service instance; does not cancel an in-flight gesture. */
+    static boolean lockFurtherDispatch() {
+        if (instance == null) return false;
+        instance.gate.lock();
+        return true;
+    }
 
     static boolean tapOwnTarget(MainActivity activity, int x, int y) {
+        return dispatchOwnTarget(activity, x, y, x, y, 100, false);
+    }
+    static boolean swipeOwnTarget(MainActivity activity, int x1, int y1, int x2, int y2) {
+        return dispatchOwnTarget(activity, x1, y1, x2, y2, 500, true);
+    }
+    private static boolean dispatchOwnTarget(MainActivity activity, int x1, int y1, int x2, int y2, int duration, boolean swipe) {
         ProbeService service = instance;
-        if (service == null || service.busy || !activity.isProbeVisible()) return false;
-        int[] pos = new int[2];
-        activity.target.getLocationOnScreen(pos);
-        if (x < pos[0] || y < pos[1] || x >= pos[0] + activity.target.getWidth()
-                || y >= pos[1] + activity.target.getHeight()) return false;
-        Path path = new Path(); path.moveTo(x, y);
+        if (service == null || service.gate.busy() || service.gate.locked() || !activity.isProbeVisible()) return false;
+        int[] pos = new int[2]; activity.target.getLocationOnScreen(pos);
+        int width = activity.target.getWidth(), height = activity.target.getHeight();
+        Rect visible = new Rect();
+        if (width < 40 || height < 40 || !activity.target.getGlobalVisibleRect(visible)
+                || visible.width() != width || visible.height() != height) return false;
+        // Leave a 10% margin from all edges; never accept a caller's out-of-target coordinates.
+        int left = pos[0] + width / 10, right = pos[0] + width - 1 - width / 10;
+        int top = pos[1] + height / 10, bottom = pos[1] + height - 1 - height / 10;
+        if (x1 < left || x1 > right || x2 < left || x2 > right ||
+                y1 < top || y1 > bottom || y2 < top || y2 > bottom) return false;
+        Path path = new Path(); path.moveTo(x1, y1); if (swipe) path.lineTo(x2, y2);
         GestureDescription gesture = new GestureDescription.Builder()
-                .addStroke(new GestureDescription.StrokeDescription(path, 0, 100)).build();
-        service.busy = true;
-        boolean accepted = service.dispatchGesture(gesture, new GestureResultCallback() {
-            @Override public void onCompleted(GestureDescription g) { service.busy = false; activity.report("系统回调：手势完成；请核对页面计数。"); }
-            @Override public void onCancelled(GestureDescription g) { service.busy = false; activity.report("系统回调：手势取消；请人工核对触点状态。"); }
-        }, new Handler(Looper.getMainLooper()));
-        if (!accepted) service.busy = false;
-        return accepted;
+                .addStroke(new GestureDescription.StrokeDescription(path, 0, duration)).build();
+        final Object token = service.gate.begin();
+        if (token == null) return false;
+        try {
+            boolean accepted = service.dispatchGesture(gesture, new GestureResultCallback() {
+                @Override public void onCompleted(GestureDescription g) { if (service.gate.finish(token)) activity.probeCallback(true); }
+                @Override public void onCancelled(GestureDescription g) { if (service.gate.finish(token)) { service.gate.lock(); activity.probeCallback(false); } }
+            }, new Handler(Looper.getMainLooper()));
+            if (!accepted) service.gate.lock();
+            return accepted;
+        } catch (RuntimeException error) {
+            service.gate.lock(); return false;
+        }
     }
 }
