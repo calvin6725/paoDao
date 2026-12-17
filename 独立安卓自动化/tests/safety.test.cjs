@@ -29,3 +29,20 @@ test('activity directs the test to its own target',()=>{
  assert.match(s,/ACTION_ACCESSIBILITY_SETTINGS/);
  assert.match(s,/onPause\(\) \{ visible = false/);
 });
+test('route draft is private and has no execution path',()=>{
+ const m=read('AndroidManifest.xml');
+ const a=read('java/com/paodao/safeprobe/RouteDraftActivity.java');
+ assert.match(m, /android:name="\.RouteDraftActivity" android:exported="false"/);
+ assert.match(a, /getSharedPreferences\(PREFS, MODE_PRIVATE\)/);
+ assert.match(a, /if \(n\.isEmpty\(\) \|\| p\.isEmpty\(\) \|\| s\.isEmpty\(\)\)/);
+ assert.match(a, /\.commit\(\)/);
+ assert.doesNotMatch(a, /dispatchGesture|ProbeService|startService|INTERNET/);
+});
+test('action draft remains private and cannot dispatch gestures',()=>{
+ const m=read('AndroidManifest.xml');
+ const a=read('java/com/paodao/safeprobe/ActionDraftActivity.java');
+ assert.match(m, /android:name="\.ActionDraftActivity" android:exported="false"/);
+ assert.match(a, /ActionPlan\.validate\(input\)/);
+ assert.match(a, /getSharedPreferences\("action_draft_v1", MODE_PRIVATE\)/);
+ assert.doesNotMatch(a, /dispatchGesture|ProbeService|startService|INTERNET/);
+});
