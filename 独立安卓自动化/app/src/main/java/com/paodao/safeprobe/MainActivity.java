@@ -25,6 +25,12 @@ public final class MainActivity extends Activity {
         TextView explanation = new TextView(this);
         explanation.setText("离线安全验证：仅在此页面测试一次短点击。不可用于游戏；急停和跑刀尚未实现。");
         root.addView(explanation);
+        Button route = new Button(this); route.setText("编辑路线草稿（仅保存，不执行）");
+        route.setOnClickListener(v -> startActivity(new Intent(this, RouteDraftActivity.class)));
+        root.addView(route);
+        Button actions = new Button(this); actions.setText("配置动作草稿（仅保存，不执行）");
+        actions.setOnClickListener(v -> startActivity(new Intent(this, ActionDraftActivity.class)));
+        root.addView(actions);
         Button settings = new Button(this); settings.setText("打开无障碍设置（由你选择是否启用）");
         settings.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
         root.addView(settings);
