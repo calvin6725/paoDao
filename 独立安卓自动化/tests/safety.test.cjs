@@ -477,3 +477,12 @@ test('rehearsal annotations transfer is manual bounded and route-matched',()=>{
  assert.match(c,/MAX_BYTES=200000/); assert.match(c,/CheckpointPlan\.load\(route,route,checkpoints,parsed\.get\(4\)\)/);
  assert.doesNotMatch(a+c,/dispatchGesture|ProbeService|startService|OfflineSceneScanner/);
 });
+test('route library transfer merges manually without overwriting',()=>{
+ const m=read('AndroidManifest.xml'); const t=read('java/com/paodao/safeprobe/RouteLibraryTransferActivity.java');
+ const l=read('java/com/paodao/safeprobe/RouteLibrary.java');
+ assert.match(m,/android:name="\.RouteLibraryTransferActivity" android:exported="false"/);
+ assert.match(t,/Intent\.ACTION_CREATE_DOCUMENT/); assert.match(t,/Intent\.ACTION_OPEN_DOCUMENT/);
+ assert.match(t,/RouteLibrary\.decode\(before\)\.merged\(incoming\)/); assert.match(t,/!before\.equals\(raw\(\)\)/);
+ assert.match(l,/result\.put\(archive,false\)/);
+ assert.doesNotMatch(t+l,/dispatchGesture|ProbeService|startService|OfflineSceneScanner/);
+});

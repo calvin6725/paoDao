@@ -3,11 +3,13 @@ package com.paodao.safeprobe;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.SharedPreferences;
+import android.content.Intent;
 import android.os.Bundle;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.Spinner;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import java.util.Arrays;
 import java.util.List;
@@ -28,10 +30,13 @@ public final class RouteLibraryActivity extends Activity {
         Button save=button(root,"将当前已保存路线存入路线库");
         Button use=button(root,"将选中路线载入当前草稿");
         Button delete=button(root,"删除选中路线快照");
+        Button transfer=button(root,"备份或合并路线库");
         status=new TextView(this); root.addView(status);
         save.setOnClickListener(v -> save()); use.setOnClickListener(v -> use()); delete.setOnClickListener(v -> delete());
-        setContentView(root); refresh();
+        transfer.setOnClickListener(v -> startActivity(new Intent(this,RouteLibraryTransferActivity.class)));
+        ScrollView scroll=new ScrollView(this); scroll.addView(root); setContentView(scroll); refresh();
     }
+    @Override protected void onResume() { super.onResume(); if (choices!=null && status!=null) refresh(); }
     private Button button(LinearLayout root,String text) { Button b=new Button(this); b.setText(text); root.addView(b); return b; }
     private String raw() { return library.getString("data","ROUTELIB1"); }
     private String[] current() { String[] v=new String[KEYS.length]; for (int i=0;i<KEYS.length;i++) v[i]=route.getString(KEYS[i],""); return v; }

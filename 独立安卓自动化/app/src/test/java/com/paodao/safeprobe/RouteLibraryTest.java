@@ -22,6 +22,22 @@ public class RouteLibraryTest {
             try { RouteLibrary.decode(text); fail(text); } catch (IllegalArgumentException expected) { }
         }
     }
+    @Test public void mergeIsAllOrNothingAndDoesNotMutateInputs() {
+        RouteLibrary base=new RouteLibrary(), incoming=new RouteLibrary();
+        base.put(route("甲","出生A"),false); incoming.put(route("乙","出生B"),false);
+        RouteLibrary result=base.merged(incoming);
+        assertEquals(2,result.names().size()); assertEquals(1,base.names().size()); assertEquals(1,incoming.names().size());
+        incoming.put(route("甲","另一个出生"),false);
+        try { base.merged(incoming); fail(); } catch (IllegalArgumentException expected) { }
+        assertEquals(1,base.names().size()); assertNull(base.get("乙"));
+    }
+    @Test public void overCapacityMergeDoesNotPartiallyModifyBase() {
+        RouteLibrary base=new RouteLibrary(), incoming=new RouteLibrary();
+        for (int i=0;i<9;i++) base.put(route("路线"+i,"出生"),false);
+        incoming.put(route("新一","出生"),false); incoming.put(route("新二","出生"),false);
+        try { base.merged(incoming); fail(); } catch (IllegalArgumentException expected) { }
+        assertEquals(9,base.names().size()); assertNull(base.get("新一"));
+    }
     @Test public void capacityLimitRetainsOriginal() {
         RouteLibrary l=new RouteLibrary(); for (int i=0;i<10;i++) l.put(route("路线"+i,"出生"),false);
         try { l.put(route("多余","出生"),false); fail(); } catch (IllegalArgumentException expected) { }

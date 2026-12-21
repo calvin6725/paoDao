@@ -9,7 +9,7 @@ import java.util.List;
 /** Local snapshots for manual selection only; does not authorize or execute routes. */
 public final class RouteLibrary {
     public static final int MAX_ROUTES=10;
-    private static final int MAX_SERIALIZED=1_200_100;
+    public static final int MAX_SERIALIZED=1_200_100;
     private final LinkedHashMap<String,String> entries=new LinkedHashMap<>();
     public List<String> names() { return new ArrayList<>(entries.keySet()); }
     public String get(String name) { return entries.get(name); }
@@ -22,6 +22,13 @@ public final class RouteLibrary {
         entries.put(name,archive);
     }
     public boolean remove(String name) { return entries.remove(name)!=null; }
+    /** Return a new library, rejecting duplicates and overflow without modifying either input. */
+    public RouteLibrary merged(RouteLibrary incoming) {
+        if (incoming==null) throw new IllegalArgumentException("路线库备份缺失");
+        RouteLibrary result=decode(encode());
+        for (String archive:incoming.entries.values()) result.put(archive,false);
+        result.encode(); return result;
+    }
     public String encode() {
         StringBuilder out=new StringBuilder("ROUTELIB1");
         for (String archive:entries.values())
