@@ -21,6 +21,8 @@ public class StrictRouteRehearsalTest {
         r.lootEvent(OfflineLootRehearsal.Event.BEGIN_SEARCH,ok); r.lootEvent(OfflineLootRehearsal.Event.EMPTY,ok);
         assertTrue(r.finish("c",ok)); assertEquals(RouteStagePlan.Stage.EXIT,r.currentStage());
         assertNotNull(r.begin("c",ok)); assertTrue(r.finish("d",ok)); assertNull(r.currentStage());
+        r.exitEvent(OfflineExitRehearsal.Event.ARRIVE,ok); r.exitEvent(OfflineExitRehearsal.Event.EXIT_AVAILABLE,ok);
+        r.exitEvent(OfflineExitRehearsal.Event.BEGIN_EXIT,ok); r.exitEvent(OfflineExitRehearsal.Event.EXIT_PROGRESS_CONFIRMED,ok);
         r.finishRoute(true,ok); r.verifyResult(OfflineRunSession.Outcome.EXTRACTED,true,ok);
         assertEquals(OfflineRunSession.Phase.DONE,r.phase());
     }

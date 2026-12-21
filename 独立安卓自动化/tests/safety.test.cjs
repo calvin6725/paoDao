@@ -430,3 +430,12 @@ test('strict simulated search uses saved snapshot and cannot skip loot subflow',
  assert.match(ui,/load\(true\)/);
  assert.doesNotMatch(plan,/android\.|ProbeService|dispatchGesture|startActivity/);
 });
+test('strict simulated exit requires explicit sequence and separate result',()=>{
+ const exit=read('java/com/paodao/safeprobe/OfflineExitRehearsal.java');
+ const route=read('java/com/paodao/safeprobe/OfflineRouteRehearsal.java');
+ const ui=read('java/com/paodao/safeprobe/OfflineRunRehearsalActivity.java');
+ assert.doesNotMatch(exit,/android\.|ProbeService|dispatchGesture|startActivity|OfflineSceneScanner/);
+ assert.match(route,/exit\.state\(\)!=OfflineExitRehearsal\.State\.DONE/);
+ assert.match(route,/\(stages!=null \|\| exit!=null\) && !routeCompletionAccepted/);
+ assert.match(ui,/没有实际撤离或读取游戏/);
+});

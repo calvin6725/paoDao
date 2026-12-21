@@ -10,6 +10,8 @@ public final class OfflineRouteRehearsal {
     private final OfflineRunSession session=new OfflineRunSession();
     private String activeId;
     private OfflineLootRehearsal loot;
+    private OfflineExitRehearsal exit;
+    private boolean routeCompletionAccepted;
     public OfflineRouteRehearsal(String actions,String checkpointText) {
         this(actions,checkpointText,null);
     }
@@ -24,6 +26,7 @@ public final class OfflineRouteRehearsal {
     public OfflineRunSession.Phase phase() { return session.phase(); }
     public String reason() { return session.reason(); }
     public OfflineRunSession.Outcome outcome() { return session.outcome(); }
+    public OfflineExitRehearsal.State exitState() { return exit==null ? null : exit.state(); }
     public OfflineLootRehearsal.State lootState() { return loot==null ? null : loot.state(); }
     public OfflineLootRehearsal.Outcome lootOutcome() { return loot==null ? null : loot.outcome(); }
     public int completedSteps() { return steps.position(); }
@@ -90,15 +93,39 @@ public final class OfflineRouteRehearsal {
         if (!steps.finish(simulatedAfter)) { stop(); return false; }
         loot=null; return true;
     }
+    /** Synthetic exit events are separate from route actions and result verification. */
+    public void exitEvent(OfflineExitRehearsal.Event input,SafetyDecision.Observation observation) {
+        if (terminal()) return;
+        if (haltOnUnsafeDuringStep(observation)) return;
+        if (session.phase()!=OfflineRunSession.Phase.ROUTE || activeId!=null || steps.position()!=checkpoints.size()) {
+            session.haltForRehearsal("EXIT_BEFORE_ROUTE_COMPLETE"); syncStop(); return;
+        }
+        if (exit==null) exit=new OfflineExitRehearsal();
+        exit.event(input);
+        if (exit.state()==OfflineExitRehearsal.State.STOPPED) { session.haltForRehearsal(exit.reason()); syncStop(); }
+    }
     /** Route completion only transitions to simulated result verification, never claims extraction. */
     public void finishRoute(boolean exitSimulatedVerified,SafetyDecision.Observation observation) {
         if (terminal()) return;
         if (activeId!=null || steps.position()!=checkpoints.size()) { stop(); return; }
-        session.step(event(OfflineRunSession.EventType.ROUTE_FINISHED,null,null,exitSimulatedVerified,null),observation); syncStop();
+        if (stages!=null || exit!=null) {
+            if (haltOnUnsafeDuringStep(observation)) return;
+            if (exit==null || exit.state()!=OfflineExitRehearsal.State.DONE) {
+                session.haltForRehearsal("EXIT_INCOMPLETE"); syncStop(); return;
+            }
+        }
+        session.step(event(OfflineRunSession.EventType.ROUTE_FINISHED,null,null,exitSimulatedVerified,null),observation);
+        if (session.phase()==OfflineRunSession.Phase.VERIFY_RESULT) routeCompletionAccepted=true;
+        syncStop();
     }
     public void verifyResult(OfflineRunSession.Outcome outcome,boolean evidenceSimulatedVerified,SafetyDecision.Observation observation) {
         if (terminal()) return;
         if (activeId!=null || steps.position()!=checkpoints.size()) { stop(); return; }
+        if ((stages!=null || exit!=null) && !routeCompletionAccepted) {
+            SafetyDecision.Result safety=SafetyDecision.choose(observation);
+            session.haltForRehearsal(safety.next==SafetyDecision.Next.SAFE_STOP ? safety.reason.name() : "EXIT_NOT_CONFIRMED");
+            syncStop(); return;
+        }
         session.step(event(OfflineRunSession.EventType.RESULT,null,null,evidenceSimulatedVerified,outcome),observation); syncStop();
     }
     public void stop() { steps.stop(); activeId=null; session.step(event(OfflineRunSession.EventType.STOP,null,null,null,null),null); }

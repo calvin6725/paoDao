@@ -19,7 +19,7 @@ public final class OfflineRunRehearsalActivity extends Activity {
     private OfflineRouteRehearsal rehearsal;
     private boolean wasPaused;
     private String suiteActions,suiteCheckpoints,routeName,routeSpawn,loadedArchive;
-    private Spinner scenario,outcome,lootEvent;
+    private Spinner scenario,outcome,lootEvent,exitEvent;
     private EditText before,after,assumedSpawn,stages;
     private TextView stageActions;
     private TextView status,detail;
@@ -39,6 +39,9 @@ public final class OfflineRunRehearsalActivity extends Activity {
         lootEvent=new Spinner(this); lootEvent.setAdapter(adapter(new String[]{"假设开始搜索","假设搜索完成：空","假设搜索完成：发现物资","假设无法到达","假设放弃拾取（未变更）","假设开始拾取（可能变更）","假设拾取后已人工核对","假设搜索结果不明","假设拾取结果不明"})); root.addView(lootEvent);
         Button simulateLoot=button(root,"输入一个假设物资事件");
         Button finish=button(root,"模拟检查后画面并完成一步");
+        TextView exitHelp=new TextView(this); exitHelp.setText("单次撤离文字模拟：路线所有步骤结束后，依次假设到达、出口可用、开始撤离、撤离过程已确认；这不等于结算成功。严格模式必须完成；普通模式可选。"); root.addView(exitHelp);
+        exitEvent=new Spinner(this); exitEvent.setAdapter(adapter(new String[]{"假设到达出口","假设出口可用","假设出口不可用","假设开始撤离","假设撤离过程已确认","假设出口或过程不明"})); root.addView(exitEvent);
+        Button simulateExit=button(root,"输入一个假设撤离事件");
         Button routeDone=button(root,"模拟已确认出口，进入结果核验");
         outcome=new Spinner(this); outcome.setAdapter(adapter(new String[]{"假设撤离","假设失败","假设人工停止","假设未知"})); root.addView(outcome);
         Button result=button(root,"模拟已核验结果");
@@ -80,6 +83,12 @@ public final class OfflineRunRehearsalActivity extends Activity {
             render("已处理假设物资事件；没有读取或修改任何背包。");
         });
         finish.setOnClickListener(v -> { if (ready()) { boolean ok=rehearsal.finish(after.getText().toString(),observation()); if (ok) { before.setText(""); after.setText(""); } render(ok ? "仅模拟确认了该步。" : "模拟步骤未通过。"); } });
+        simulateExit.setOnClickListener(v -> {
+            if (!ready()) return;
+            int index=exitEvent.getSelectedItemPosition(); OfflineExitRehearsal.Event[] events=OfflineExitRehearsal.Event.values();
+            rehearsal.exitEvent(index>=0 && index<events.length ? events[index] : null,observation());
+            render("已处理假设撤离事件；没有实际撤离或读取游戏。");
+        });
         routeDone.setOnClickListener(v -> { if (ready()) { rehearsal.finishRoute(true,observation()); render("已处理假设出口核验；没有实际撤离。"); } });
         result.setOnClickListener(v -> { if (ready()) { int index=outcome.getSelectedItemPosition();
             if (index<0 || index>=OfflineRunSession.Outcome.values().length) { status.setText("请选择假设结果。"); return; }
@@ -188,7 +197,7 @@ public final class OfflineRunRehearsalActivity extends Activity {
                     throw new IllegalArgumentException("阶段草稿需完整且顺序通过审阅");
             }
             rehearsal=new OfflineRouteRehearsal(route.actions,text,strictText); suiteActions=route.actions; suiteCheckpoints=text;
-            loadedArchive=route.archive; routeName=archive.get(0); routeSpawn=archive.get(1); assumedSpawn.setText(""); before.setText(""); after.setText(""); scenario.setSelection(0); outcome.setSelection(0); lootEvent.setSelection(0);
+            loadedArchive=route.archive; routeName=archive.get(0); routeSpawn=archive.get(1); assumedSpawn.setText(""); before.setText(""); after.setText(""); scenario.setSelection(0); outcome.setSelection(0); lootEvent.setSelection(0); exitEvent.setSelection(0);
             CompiledPlan plan=CompiledPlan.compile(route.actions); StringBuilder actionList=new StringBuilder("已加载的动作（仅文字）：");
             for (int i=0;i<plan.size();i++) actionList.append("\n").append(i+1).append(". ").append(plan.action(i).source);
             stageActions.setText(actionList.toString());
@@ -205,6 +214,7 @@ public final class OfflineRunRehearsalActivity extends Activity {
                 +(rehearsal.currentStage()==null ? "" : "\n当前步骤标注："+rehearsal.currentStage())
                 +(pre == null ? "\n没有剩余步骤。" : "\n当前预期（非识别）："+pre+" -> "+post)
                 +(rehearsal.lootState() == null ? "" : "\n假设物资状态："+rehearsal.lootState()+(rehearsal.lootOutcome()==null ? "" : " / "+rehearsal.lootOutcome()))
+                +(rehearsal.exitState() == null ? "" : "\n假设撤离过程："+rehearsal.exitState())
                 +(rehearsal.reason() == null ? "" : "\n模拟原因："+rehearsal.reason())
                 +(rehearsal.outcome() == null ? "" : "\n假设结果："+rehearsal.outcome()));
         status.setText(message+" 所有结果均为假设，不代表设备状态。");
