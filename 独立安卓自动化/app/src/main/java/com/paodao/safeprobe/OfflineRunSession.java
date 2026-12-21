@@ -26,6 +26,8 @@ public final class OfflineRunSession {
     public int usedCount() { return used.size(); }
     private boolean terminal() { return phase==Phase.DONE || phase==Phase.SAFE_STOP || phase==Phase.EARLY_EXIT_REVIEW; }
     private void stop(String why) { active=null; phase=Phase.SAFE_STOP; reason=why; }
+    /** Internal synthetic subflow failure only; does not stop device gestures. */
+    void haltForRehearsal(String why) { if (!terminal()) stop(why); }
     private boolean text(String s) {
         if (s==null || s.isEmpty() || s.length()>64 || !s.equals(s.trim())) return false;
         for (int i=0;i<s.length();i++) if (Character.isISOControl(s.charAt(i))) return false;

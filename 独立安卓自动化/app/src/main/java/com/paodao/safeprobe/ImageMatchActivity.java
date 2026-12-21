@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.net.Uri;
@@ -36,18 +37,21 @@ public final class ImageMatchActivity extends Activity {
     private static final int FRAME=11, TEMPLATE=12, EXPORT_TEMPLATE=13, MAX_BYTES=8*1024*1024, MAX_PIXELS=2_000_000;
     private static final class Image {
         final int[] pixels; final int width,height;
-        Image(int[] pixels,int width,int height) { this.pixels=pixels; this.width=width; this.height=height; }
+        final OfflineAuditSession.SampleKey sample,source;
+        Image(int[] pixels,int width,int height,OfflineAuditSession.SampleKey sample,OfflineAuditSession.SampleKey source) {
+            this.pixels=pixels; this.width=width; this.height=height; this.sample=sample; this.source=source;
+        }
     }
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private final OfflineTemplateBank bank=new OfflineTemplateBank();
-    private final RecognitionAudit audit=new RecognitionAudit();
+    private final OfflineAuditSession audit=new OfflineAuditSession();
     private Image frame,template;
-    private TextView status, selection, bankStatus, auditStatus;
+    private TextView status, selection, bankStatus, auditStatus,coverageStatus;
     private Spinner expectedScene;
     private DiagnosticPreview preview;
     private RadioGroup selectionMode;
     private RadioButton selectTemplate, selectSearch;
-    private Button chooseFrame,chooseTemplate,run,crop,exportTemplate,clearRegion,addScene,clearScenes,scanScenes,clearAudit;
+    private Button chooseFrame,chooseTemplate,run,crop,exportTemplate,clearRegion,addScene,clearScenes,scanScenes,clearAudit,checkCoverage;
     private EditText left, top, right, bottom, threshold, cropLeft, cropTop, cropRight, cropBottom, sceneName;
     private volatile boolean destroyed;
     @Override protected void onCreate(Bundle state) {
@@ -88,13 +92,16 @@ public final class ImageMatchActivity extends Activity {
         clearRegion.setOnClickListener(v -> { left.setText(""); top.setText(""); right.setText(""); bottom.setText(""); preview.clearMarker(); status.setText("搜索范围已改为全图；尚未匹配。"); });
         threshold=numberField(root,"相似度百分比（90–100）"); threshold.setText("100");
         run=new Button(this); run.setText("开始离线比较"); root.addView(run);
-        TextView multiHelp=new TextView(this); multiHelp.setText("多场景静态图片诊断：将当前模板命名后加入候选（最多8个），再选择要比较的画面。共享上方区域和相似度，结果只用于人工核对，不识别实时画面、不执行动作。离开页面后候选会丢失。"); root.addView(multiHelp);
+        TextView multiHelp=new TextView(this); multiHelp.setText("多场景静态图片诊断：将当前模板命名后加入候选（总共最多8张）；同名不同图片属于同一场景。增加模板可能增加误报，需用独立图片验证。再选择要比较的画面。若模板名称与所有路线出生点文字完全对应，可显示供人工核对的路线候选；只比较手选静态图，不识别实时画面、不切换或执行路线。离开页面后模板候选丢失。"); root.addView(multiHelp);
         sceneName=new EditText(this); sceneName.setSingleLine(true); sceneName.setHint("场景名称（最多40字）"); sceneName.setFilters(new InputFilter[]{new InputFilter.LengthFilter(40)}); root.addView(sceneName);
         addScene=new Button(this); addScene.setText("将当前模板加入场景候选"); root.addView(addScene);
         clearScenes=new Button(this); clearScenes.setText("清空场景候选"); root.addView(clearScenes);
         scanScenes=new Button(this); scanScenes.setText("比较当前画面的场景候选"); root.addView(scanScenes);
         bankStatus=new TextView(this); root.addView(bankStatus);
-        TextView auditHelp=new TextView(this); auditHelp.setText("人工标注：每次比较前选出你认为图片属于哪个候选，或不属于任何候选。统计只记录本页内存，依赖人工标注，不代表实机准确率；修改候选会清空统计，修改搜索区域或阈值不会清空，会混合不同设置。"); root.addView(auditHelp);
+        checkCoverage=new Button(this); checkCoverage.setText("核对路线出生点模板名称（离线）"); root.addView(checkCoverage);
+        coverageStatus=new TextView(this); coverageStatus.setText("尚未核对本机路线及模板名称。结果仅基于本地草稿，不代表真实出生点或识别准确率。"); root.addView(coverageStatus);
+        checkCoverage.setOnClickListener(v -> checkCoverage());
+        TextView auditHelp=new TextView(this); auditHelp.setText("人工标注：每次比较前选择图片所属候选或不属于任何候选。仅记录本页内存；相同像素的图片会被提示可能重复而不计数，参数变化后下一次有效记录会重置统计。指纹可能碰撞或漏掉修改过的副本，不能证明样本独立或实机准确率。"); root.addView(auditHelp);
         expectedScene=new Spinner(this); root.addView(expectedScene);
         auditStatus=new TextView(this); root.addView(auditStatus);
         clearAudit=new Button(this); clearAudit.setText("清空人工标注统计"); root.addView(clearAudit);
@@ -190,7 +197,8 @@ public final class ImageMatchActivity extends Activity {
             if (w != bounds.outWidth || h != bounds.outHeight || (long)w*h > MAX_PIXELS) throw new IOException("Unexpected image size");
             int[] pixels=new int[w*h]; bitmap.getPixels(pixels,0,w,0,0,w,h);
             for (int p:pixels) if ((p >>> 24) != 255) throw new IOException("Transparent image");
-            return new Image(pixels,w,h);
+            OfflineAuditSession.SampleKey sample=OfflineAuditSession.fingerprint(pixels,w,h);
+            return new Image(pixels,w,h,sample,sample);
         } finally { bitmap.recycle(); }
     }
     private void cropTemplate() {
@@ -198,7 +206,7 @@ public final class ImageMatchActivity extends Activity {
         try {
             ImageCrop.Result result=ImageCrop.crop(frame.pixels,frame.width,frame.height,
                     cropLeft.getText().toString(),cropTop.getText().toString(),cropRight.getText().toString(),cropBottom.getText().toString());
-            template=new Image(result.pixels,result.width,result.height);
+            template=new Image(result.pixels,result.width,result.height,null,frame.sample);
             int l=Integer.parseInt(cropLeft.getText().toString()), t=Integer.parseInt(cropTop.getText().toString());
             preview.mark(l,t,l+result.width,t+result.height); renderSelection();
             status.setText("已从当前画面裁剪模板，仅存在本页内存。与来源画面匹配不代表能识别其他画面。");
@@ -206,12 +214,14 @@ public final class ImageMatchActivity extends Activity {
     }
     private void addScene() {
         if (template == null) { status.setText("请先选择或裁剪当前模板。"); return; }
-        try { bank.add(sceneName.getText().toString(),template.pixels,template.width,template.height); audit.clear(); renderBank(); renderAudit();
+        try { bank.add(sceneName.getText().toString(),template.pixels,template.width,template.height,template.source); audit.clear(); renderBank(); renderAudit();
             status.setText("已复制为内存候选并清空统计。更换当前模板不会修改已添加的候选。");
         } catch (IllegalArgumentException e) { status.setText(e.getMessage()+"；没有添加。"); }
     }
     private void renderBank() {
-        List<String> names=bank.names(); bankStatus.setText("候选（仅内存）："+(names.isEmpty() ? "无" : android.text.TextUtils.join("、",names)));
+        if (coverageStatus!=null) coverageStatus.setText("模板候选已变化，请重新核对路线名称；不代表真实出生点覆盖。");
+        List<String> names=bank.names(); List<String> descriptions=bank.descriptions();
+        bankStatus.setText("候选（仅内存，共"+bank.size()+"张模板）："+(names.isEmpty() ? "无" : android.text.TextUtils.join("、",descriptions)));
         List<String> labels=new ArrayList<>(); labels.add("请选择人工标注"); labels.add("人工标注：不属于任何候选");
         for (String name:names) labels.add("人工标注："+name);
         ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,labels);
@@ -223,21 +233,51 @@ public final class ImageMatchActivity extends Activity {
                 +"，错场景 "+audit.count(RecognitionAudit.Verdict.WRONG_SCENE)+"，漏报 "+audit.count(RecognitionAudit.Verdict.MISSED_SCENE)
                 +"，未判定 "+audit.count(RecognitionAudit.Verdict.INCONCLUSIVE)+"。仅针对手选静态图片。");
     }
+    private List<OfflineSpawnSelection.Entry> routeCandidatesForDiagnostic() {
+        SharedPreferences route=getSharedPreferences("route_draft_v1",MODE_PRIVATE);
+        String[] keys={"name","spawn","steps","action_name","action_snapshot","profile_snapshot"};
+        String[] values=new String[keys.length];
+        for (int i=0;i<keys.length;i++) values[i]=route.getString(keys[i],"");
+        String archive=new RouteArchive(values).encode();
+        return OfflineRouteCandidates.snapshot(archive,getSharedPreferences("route_library_v1",MODE_PRIVATE).getString("data","ROUTELIB1"));
+    }
+    private void checkCoverage() {
+        try {
+            OfflineRouteCoverage.Report r=OfflineRouteCoverage.check(routeCandidatesForDiagnostic(),bank.names(),bank.size());
+            coverageStatus.setText("本机路线出生点文字："+r.uniqueSpawns+" 个；未添加同名模板："+displayLabels(r.missing)
+                    +"；多余模板名："+displayLabels(r.extra)+"；对应多条路线："+displayLabels(r.ambiguous)
+                    +"；超过模板名称40字限制："+displayLabels(r.tooLong)
+                    +(r.exceedsTemplateCapacity ? "；出生点数超过8个模板上限" : "")
+                    +"；当前模板 "+r.templateCount+" 张，剩余 "+r.remainingSlots+" 个位置"
+                    +(r.missingExceedsRemainingSlots ? "，不足以给每个缺失出生点添加一张模板" : "")
+                    +"。只核对加载时文字，不检查图片内容，也不代表实际出生点覆盖或识别准确率。");
+        } catch (RuntimeException e) { coverageStatus.setText("无法核对：当前路线或路线库缺失、损坏或同名快照不一致。未识别图片。"); }
+    }
+    private String displayLabels(List<String> labels) { return labels.isEmpty() ? "无" : android.text.TextUtils.join("、",labels); }
     private void scanScenes() {
         if (frame == null) { status.setText("请先选择画面图。"); return; }
+        final String roiLeft=left.getText().toString(), roiTop=top.getText().toString(), roiRight=right.getText().toString(),
+                roiBottom=bottom.getText().toString(), similarity=threshold.getText().toString();
         final List<OfflineSceneScanner.Candidate> candidates;
-        try { candidates=bank.candidates(left.getText().toString(),top.getText().toString(),right.getText().toString(),bottom.getText().toString(),
-                    threshold.getText().toString(),frame.width,frame.height); }
-        catch (IllegalArgumentException e) { status.setText(e.getMessage()+"；未比较。"); return; }
-        if (audit.total() >= RecognitionAudit.MAX_RECORDS) { status.setText("统计已满，请先清空统计。"); return; }
+        final OfflineAuditSession.Config config;
+        try {
+            candidates=bank.candidates(roiLeft,roiTop,roiRight,roiBottom,similarity,frame.width,frame.height);
+            config=new OfflineAuditSession.Config(roiLeft,roiTop,roiRight,roiBottom,similarity,frame.width,frame.height);
+        } catch (IllegalArgumentException e) { status.setText(e.getMessage()+"；未比较。"); return; }
         final List<String> names=bank.names(); final int selected=expectedScene.getSelectedItemPosition();
         if (selected < 1 || selected > names.size()+1) { status.setText("请先选择本张图片的人工标注。"); return; }
         final String expected=selected==1 ? null : names.get(selected-2);
         final Set<String> expectedCandidates=new HashSet<>(names);
-        Image f=frame; preview.clearMarker(); busy(true); status.setText("正在离线比较场景候选……");
+        List<OfflineSpawnSelection.Entry> routeSnapshot;
+        try { routeSnapshot=routeCandidatesForDiagnostic(); }
+        catch (RuntimeException e) { routeSnapshot=null; }
+        final List<OfflineSpawnSelection.Entry> routeLabels=routeSnapshot;
+        Image f=frame; final boolean sourceOverlap=bank.usesSource(f.sample);
+        preview.clearMarker(); busy(true); status.setText("正在离线比较场景候选……");
         worker.execute(() -> {
             long timestamp=SystemClock.elapsedRealtime(); // Static file comparison, not live capture.
             OfflineSceneScanner.Result result=OfflineSceneScanner.scan(f.pixels,f.width,f.height,timestamp,5000,candidates,SystemClock::elapsedRealtime);
+            final OfflineAuditSession.SampleKey sample=f.sample;
             String message;
             switch (result.state) {
                 case OBSERVED_SINGLE_CANDIDATE: message="静态图片在所选区域内的唯一候选："+result.scene+"。需人工核对，不代表真实场景或允许执行。"; break;
@@ -245,10 +285,29 @@ public final class ImageMatchActivity extends Activity {
                 case CONFLICT: message="场景候选冲突或匹配位置不唯一，需人工核对。"; break;
                 default: message="候选无效、计算量超限或比较超时；没有识别结果。";
             }
-            final String text=message;
+            OfflineSceneRouteDiagnostic.Result route=OfflineSceneRouteDiagnostic.compare(result,expectedCandidates,routeLabels);
+            String routeMessage;
+            if (sourceOverlap) routeMessage="图片疑似某模板的来源图，不关联路线、不计入验证统计。";
+            else switch (route.state) {
+                case MANUAL_CANDIDATE: routeMessage="静态图对应的待核对路线候选："+route.route+"；不自动切换或执行。"; break;
+                case INCOMPLETE_LABEL_SET: routeMessage="模板名称未覆盖全部路线出生点或含多余名称，未关联路线。"; break;
+                case AMBIGUOUS_ROUTE: routeMessage="该出生点对应多条路线，未选择路线。"; break;
+                case IMAGE_UNDECIDED: routeMessage="图片比较未确定唯一场景，未选择路线。"; break;
+                default: routeMessage="路线快照不可用或冲突，未关联路线。";
+            }
+            final String text=message+" "+routeMessage+" 仅限手选静态图和加载时快照，不能证明实机识别。";
             runOnUiThread(() -> { if (!destroyed) {
-                try { audit.record(expectedCandidates,expected,result.state,result.scene); renderAudit(); expectedScene.setSelection(0); status.setText(text+" 已按你的人工标注计入统计；下次请重新标注。"); }
-                catch (IllegalArgumentException e) { status.setText(text+" 统计记录失败。"); }
+                try {
+                    if (sourceOverlap) {
+                        expectedScene.setSelection(0); status.setText(text+" 请选择与模板来源不同的独立图片；仍需人工确认样本独立。");
+                        busy(false); return;
+                    }
+                    OfflineAuditSession.Record recorded=audit.record(expectedCandidates,expected,result.state,result.scene,config,sample);
+                    renderAudit(); expectedScene.setSelection(0);
+                    String auditMessage=recorded==OfflineAuditSession.Record.DUPLICATE ? " 疑似重复图片，未重复计入统计；如需更正标注可先清空统计。" :
+                            recorded==OfflineAuditSession.Record.RESET_AND_RECORDED ? " 比较参数已变化，旧统计已清空并记录本次。" : " 已按人工标注计入统计。";
+                    status.setText(text+auditMessage+" 样本是否独立仍需人工确认。");
+                } catch (IllegalArgumentException e) { status.setText(text+" 统计未记录："+e.getMessage()); }
                 busy(false);
             } });
         });
@@ -293,13 +352,13 @@ public final class ImageMatchActivity extends Activity {
         preview.setEnabled(!value); selectTemplate.setEnabled(!value); selectSearch.setEnabled(!value);
         chooseFrame.setEnabled(!value); chooseTemplate.setEnabled(!value); crop.setEnabled(!value);
         exportTemplate.setEnabled(!value); clearRegion.setEnabled(!value); run.setEnabled(!value);
-        addScene.setEnabled(!value); clearScenes.setEnabled(!value); scanScenes.setEnabled(!value); clearAudit.setEnabled(!value); expectedScene.setEnabled(!value);
+        addScene.setEnabled(!value); clearScenes.setEnabled(!value); scanScenes.setEnabled(!value); clearAudit.setEnabled(!value); checkCoverage.setEnabled(!value); expectedScene.setEnabled(!value);
         for (EditText input : new EditText[]{left,top,right,bottom,threshold,cropLeft,cropTop,cropRight,cropBottom,sceneName}) input.setEnabled(!value);
     }
     private void renderSelection() {
         selection.setText("画面："+size(frame)+"；模板："+size(template));
     }
     private String size(Image image) { return image == null ? "未选择" : image.width+" × "+image.height; }
-    @Override protected void onPause() { preview.cancelSelection(); super.onPause(); }
+    @Override protected void onPause() { preview.cancelSelection(); if (coverageStatus!=null) coverageStatus.setText("页面离开，路线或模板可能变化；请重新核对名称。"); super.onPause(); }
     @Override protected void onDestroy() { destroyed=true; worker.shutdownNow(); frame=null; template=null; bank.clear(); preview.setImage(null,0,0); super.onDestroy(); }
 }

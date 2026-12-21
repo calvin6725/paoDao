@@ -260,7 +260,7 @@ test('multiple scene diagnostics uses bounded in-memory templates without screen
 test('multi-scene statistics rely on user labels and do not control screen',()=>{
  const a=read('java/com/paodao/safeprobe/ImageMatchActivity.java');
  const c=read('java/com/paodao/safeprobe/RecognitionAudit.java');
- assert.match(a,/audit\.record\(expectedCandidates,expected,result\.state,result\.scene\)/);
+ assert.match(a,/audit\.record\(expectedCandidates,expected,result\.state,result\.scene,config,sample\)/);
  assert.match(c,/MAX_RECORDS=100/); assert.match(c,/FALSE_POSITIVE/); assert.match(c,/INCONCLUSIVE/);
  assert.doesNotMatch(a+c,/dispatchGesture|MediaProjection|ProbeService|startService/);
 });
@@ -373,4 +373,174 @@ test('single test gesture watchdog only locks and cannot reschedule gestures',()
  assert.match(s,/CALLBACK_TIMEOUT_MS=3000/); assert.match(s,/service\.gate\.timeout\(token\)/);
  assert.match(g,/now>=deadline/); assert.match(g,/if \(locked \|\| token==null \|\| active!=token\) return false/);
  assert.doesNotMatch(s,/scheduleAtFixedRate|continueStroke/);
+});
+test('synthetic fault suite stays separate from device action and actual observation',()=>{
+ const suite=read('java/com/paodao/safeprobe/OfflineFaultSuite.java');
+ const ui=read('java/com/paodao/safeprobe/OfflineRunRehearsalActivity.java');
+ assert.match(suite,/BEFORE_UNKNOWN, AFTER_UNKNOWN, INVENTORY_UNCERTAIN, USER_STOP/);
+ assert.match(suite,/targets=\{0,plan\.size\(\)\/2,plan\.size\(\)-1\}/);
+ assert.doesNotMatch(suite,/android\.|ProbeService|dispatchGesture|Thread\.sleep|startActivity/);
+ assert.match(ui,/演练用预期标签造数据，不验证实际路线、识别或触控/);
+ assert.match(ui,/OfflineFaultSuite\.run\(suiteActions,suiteCheckpoints\)/);
+});
+test('spawn choice is synthetic, exact and not a real route dispatch',()=>{
+ const chooser=read('java/com/paodao/safeprobe/OfflineSpawnSelection.java');
+ const ui=read('java/com/paodao/safeprobe/OfflineRunRehearsalActivity.java');
+ assert.match(chooser,/matches>1/);
+ assert.doesNotMatch(chooser,/android\.|ProbeService|dispatchGesture|startActivity|OfflineSceneScanner/);
+ assert.match(ui,/假设出生点（仅手填，不是识别结果）/);
+ assert.match(ui,/OfflineSpawnSelection\.select\(candidates,assumedSpawn\.getText\(\)\.toString\(\)\)/);
+ assert.match(ui,/rehearsal\.advance\(OfflineRunSession\.Phase\.IDENTIFY,same,observation\(\)\)/);
+});
+test('route stage review is text-only and does not grant execution',()=>{
+ const review=read('java/com/paodao/safeprobe/RouteStageReview.java');
+ const ui=read('java/com/paodao/safeprobe/OfflineRunRehearsalActivity.java');
+ assert.doesNotMatch(review,/android\.|ProbeService|dispatchGesture|startActivity|OfflineSceneScanner/);
+ assert.match(review,/NON_EXIT_AFTER_EXIT/);
+ assert.match(ui,/RouteStageReview\.review\(suiteActions,stages\.getText\(\)\.toString\(\)\)/);
+ assert.match(ui,/仅审阅文字，不证明动作、路线或撤离有效/);
+});
+test('stage draft is route-snapshot bound and explicitly saved locally',()=>{
+ const draft=read('java/com/paodao/safeprobe/RouteStageDraft.java');
+ const ui=read('java/com/paodao/safeprobe/OfflineRunRehearsalActivity.java');
+ assert.match(draft,/!boundArchive\.equals\(currentArchive\)/);
+ assert.match(draft,/!actions\.equals\(route\.get\(4\)\)/);
+ assert.match(ui,/RouteStageDraft\.validate\(expected,current\.archive,current\.actions,captured\)/);
+ assert.match(ui,/putString\("archive",expected\)\.putString\("text",captured\)\.commit\(\)/);
+ assert.match(ui,/保留原数据但不载入/);
+ assert.doesNotMatch(draft,/android\.|ProbeService|dispatchGesture|startActivity/);
+});
+test('simulated loot never controls devices and uncertain pickup stops rehearsal',()=>{
+ const loot=read('java/com/paodao/safeprobe/OfflineLootRehearsal.java');
+ const route=read('java/com/paodao/safeprobe/OfflineRouteRehearsal.java');
+ const ui=read('java/com/paodao/safeprobe/OfflineRunRehearsalActivity.java');
+ assert.doesNotMatch(loot,/android\.|ProbeService|dispatchGesture|startActivity|OfflineSceneScanner/);
+ assert.match(loot,/fail\("LOOT_INVENTORY_UNCERTAIN"\)/);
+ assert.match(route,/loot\.state\(\)!=OfflineLootRehearsal\.State\.DONE/);
+ assert.match(route,/session\.haltForRehearsal\(loot\.reason\(\)\)/);
+ assert.match(ui,/没有读取或修改任何背包/);
+});
+test('strict simulated search uses saved snapshot and cannot skip loot subflow',()=>{
+ const route=read('java/com/paodao/safeprobe/OfflineRouteRehearsal.java');
+ const plan=read('java/com/paodao/safeprobe/RouteStagePlan.java');
+ const ui=read('java/com/paodao/safeprobe/OfflineRunRehearsalActivity.java');
+ assert.match(route,/currentStage\(\)==RouteStagePlan\.Stage\.SEARCH && loot==null/);
+ assert.match(route,/haltForRehearsal\("LOOT_REQUIRED"\)/);
+ assert.match(ui,/RouteStageDraft\.validate\(stored,route\.archive,route\.actions,strictText\)/);
+ assert.match(ui,/load\(true\)/);
+ assert.doesNotMatch(plan,/android\.|ProbeService|dispatchGesture|startActivity/);
+});
+test('strict simulated exit requires explicit sequence and separate result',()=>{
+ const exit=read('java/com/paodao/safeprobe/OfflineExitRehearsal.java');
+ const route=read('java/com/paodao/safeprobe/OfflineRouteRehearsal.java');
+ const ui=read('java/com/paodao/safeprobe/OfflineRunRehearsalActivity.java');
+ assert.doesNotMatch(exit,/android\.|ProbeService|dispatchGesture|startActivity|OfflineSceneScanner/);
+ assert.match(route,/exit\.state\(\)!=OfflineExitRehearsal\.State\.DONE/);
+ assert.match(route,/\(stages!=null \|\| exit!=null\) && !routeCompletionAccepted/);
+ assert.match(ui,/没有实际撤离或读取游戏/);
+});
+test('route library is local manual snapshots, without device execution',()=>{
+ const m=read('AndroidManifest.xml'); const lib=read('java/com/paodao/safeprobe/RouteLibrary.java');
+ const a=read('java/com/paodao/safeprobe/RouteLibraryActivity.java'); const editor=read('java/com/paodao/safeprobe/RouteDraftActivity.java');
+ assert.match(m,/android:name="\.RouteLibraryActivity" android:exported="false"/);
+ assert.match(lib,/MAX_ROUTES=10/);
+ assert.match(a,/getSharedPreferences\("route_library_v1",MODE_PRIVATE\)/);
+ assert.match(a,/!Arrays\.equals\(currentBefore,current\(\)\)/);
+ assert.match(editor,/!Arrays\.equals\(displayedRoute,readRoute\(\)\)/);
+ assert.doesNotMatch(lib+a,/dispatchGesture|ProbeService|startService|OfflineSceneScanner/);
+});
+test('route library candidates are snapshot-only and never auto-switch',()=>{
+ const c=read('java/com/paodao/safeprobe/OfflineRouteCandidates.java');
+ const ui=read('java/com/paodao/safeprobe/OfflineRunRehearsalActivity.java');
+ assert.match(c,/sameName!=null && !sameName\.equals\(currentArchive\)/);
+ assert.match(c,/Collections\.unmodifiableList\(result\)/);
+ assert.match(ui,/未自动切换/);
+ assert.match(ui,/OfflineRouteCandidates\.snapshot\(route\.archive/);
+ assert.doesNotMatch(c,/android\.|ProbeService|dispatchGesture|startActivity|OfflineSceneScanner/);
+});
+test('static image route diagnostic only reports manual candidates',()=>{
+ const d=read('java/com/paodao/safeprobe/OfflineSceneRouteDiagnostic.java');
+ const ui=read('java/com/paodao/safeprobe/ImageMatchActivity.java');
+ assert.match(d,/!routeSpawns\.equals\(templateNames\)/);
+ assert.match(d,/State\.AMBIGUOUS_ROUTE/);
+ assert.doesNotMatch(d,/android\.|ProbeService|dispatchGesture|startActivity/);
+ assert.match(ui,/OfflineSceneRouteDiagnostic\.compare\(result,expectedCandidates,routeLabels\)/);
+ assert.match(ui,/不自动切换或执行/);
+});
+test('rehearsal annotations transfer is manual bounded and route-matched',()=>{
+ const m=read('AndroidManifest.xml'); const a=read('java/com/paodao/safeprobe/RehearsalTransferActivity.java');
+ const c=read('java/com/paodao/safeprobe/RehearsalArchive.java');
+ assert.match(m,/android:name="\.RehearsalTransferActivity" android:exported="false"/);
+ assert.match(a,/Intent\.ACTION_CREATE_DOCUMENT/); assert.match(a,/Intent\.ACTION_OPEN_DOCUMENT/);
+ assert.match(a,/!archive\.route\.equals\(currentRoute\(\)\)/);
+ assert.match(a,/!Arrays\.equals\(before,savedState\(target\)\)/);
+ assert.match(c,/MAX_BYTES=200000/); assert.match(c,/CheckpointPlan\.load\(route,route,checkpoints,parsed\.get\(4\)\)/);
+ assert.doesNotMatch(a+c,/dispatchGesture|ProbeService|startService|OfflineSceneScanner/);
+});
+test('route library transfer merges manually without overwriting',()=>{
+ const m=read('AndroidManifest.xml'); const t=read('java/com/paodao/safeprobe/RouteLibraryTransferActivity.java');
+ const l=read('java/com/paodao/safeprobe/RouteLibrary.java');
+ assert.match(m,/android:name="\.RouteLibraryTransferActivity" android:exported="false"/);
+ assert.match(t,/Intent\.ACTION_CREATE_DOCUMENT/); assert.match(t,/Intent\.ACTION_OPEN_DOCUMENT/);
+ assert.match(t,/RouteLibrary\.decode\(before\)\.merged\(incoming\)/); assert.match(t,/!before\.equals\(raw\(\)\)/);
+ assert.match(l,/result\.put\(archive,false\)/);
+ assert.doesNotMatch(t+l,/dispatchGesture|ProbeService|startService|OfflineSceneScanner/);
+});
+test('offline coverage reports missing labels without claiming visual recognition',()=>{
+ const c=read('java/com/paodao/safeprobe/OfflineRouteCoverage.java');
+ const ui=read('java/com/paodao/safeprobe/ImageMatchActivity.java');
+ assert.match(c,/missing\.removeAll\(names\)/); assert.match(c,/duplicate\.add\(route\.spawn\)/);
+ assert.match(ui,/OfflineRouteCoverage\.check\(routeCandidatesForDiagnostic\(\),bank\.names\(\),bank\.size\(\)\)/);
+ assert.match(ui,/不代表实际出生点覆盖或识别准确率/);
+ assert.doesNotMatch(c,/android\.|ProbeService|dispatchGesture|startActivity/);
+});
+test('static same-scene variants share a label but remain bounded and offline',()=>{
+ const b=read('java/com/paodao/safeprobe/OfflineTemplateBank.java');
+ const s=read('java/com/paodao/safeprobe/OfflineSceneScanner.java');
+ const ui=read('java/com/paodao/safeprobe/ImageMatchActivity.java');
+ assert.match(b,/MAX_ENTRIES=8/); assert.match(b,/new OfflineSceneScanner\.Candidate\("variant-"\+\(\+\+variant\),e\.name/);
+ assert.match(s,/grouped\.get\(c\.scene\)/); assert.match(s,/TemplateMatcher\.Status\.AMBIGUOUS/);
+ assert.match(ui,/增加模板可能增加误报/);
+ assert.doesNotMatch(b+s,/dispatchGesture|ProbeService|startService/);
+});
+test('static image audit separates settings and flags possible repeat samples',()=>{
+ const a=read('java/com/paodao/safeprobe/OfflineAuditSession.java');
+ const ui=read('java/com/paodao/safeprobe/ImageMatchActivity.java');
+ assert.match(a,/samples\.contains\(sample\)/); assert.match(a,/audit\.clear\(\); samples\.clear\(\)/);
+ assert.match(ui,/OfflineAuditSession\.fingerprint\(pixels,w,h\)/);
+ assert.match(ui,/样本是否独立仍需人工确认/);
+ assert.doesNotMatch(a,/android\.|ProbeService|dispatchGesture|startActivity/);
+});
+
+test('known template source images are not validation results or route candidates',()=>{
+ const bank=read('java/com/paodao/safeprobe/OfflineTemplateBank.java');
+ const ui=read('java/com/paodao/safeprobe/ImageMatchActivity.java');
+ assert.match(bank,/usesSource\(OfflineAuditSession\.SampleKey sample\)/);
+ assert.match(ui,/bank\.usesSource\(f\.sample\)/);
+ assert.match(ui,/不关联路线、不计入验证统计/);
+ assert.match(ui,/result\.width,result\.height,null,frame\.sample/);
+});
+test('route continuity review reports adjacent labels without device operations',()=>{
+ const r=read('java/com/paodao/safeprobe/RouteContinuityReview.java');
+ const ui=read('java/com/paodao/safeprobe/OfflineRunRehearsalActivity.java');
+ assert.match(r,/checkpoints\.after\(i-1\)\.equals\(checkpoints\.before\(i\)\)/);
+ assert.match(ui,/RouteContinuityReview\.review\(suiteActions,suiteCheckpoints\)/);
+ assert.match(ui,/相同不代表画面或路线真实连续/);
+ assert.doesNotMatch(r,/android\.|ProbeService|dispatchGesture|startActivity/);
+});
+test('read-only step table joins loaded action snapshot and checkpoint labels',()=>{
+ const table=read('java/com/paodao/safeprobe/RouteStepTable.java');
+ const ui=read('java/com/paodao/safeprobe/OfflineRunRehearsalActivity.java');
+ assert.match(table,/checkpoints\.before\(index\)/); assert.match(table,/checkpoints\.after\(index\)/);
+ assert.match(ui,/RouteStepTable\.build\(suiteActions,suiteCheckpoints\)/);
+ assert.match(ui,/仅展示已加载快照，不能验证画面、动作或路线/);
+ assert.doesNotMatch(table,/android\.|ProbeService|dispatchGesture|startActivity/);
+});
+test('route notes preview is manual and does not save or generate actions',()=>{
+ const d=read('java/com/paodao/safeprobe/RouteNotesDraft.java');
+ const ui=read('java/com/paodao/safeprobe/RouteDraftActivity.java');
+ assert.match(d,/待补充/); assert.match(ui,/RouteNotesDraft\.prepare/);
+ assert.match(ui,/确认将替换当前步骤输入框，不会保存/);
+ assert.match(ui,/original\.equals\(steps\.getText\(\)\.toString\(\)\)/);
+ assert.doesNotMatch(d,/android\.|ProbeService|dispatchGesture|startActivity/);
 });
