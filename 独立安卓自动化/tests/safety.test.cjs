@@ -458,3 +458,12 @@ test('route library candidates are snapshot-only and never auto-switch',()=>{
  assert.match(ui,/OfflineRouteCandidates\.snapshot\(route\.archive/);
  assert.doesNotMatch(c,/android\.|ProbeService|dispatchGesture|startActivity|OfflineSceneScanner/);
 });
+test('static image route diagnostic only reports manual candidates',()=>{
+ const d=read('java/com/paodao/safeprobe/OfflineSceneRouteDiagnostic.java');
+ const ui=read('java/com/paodao/safeprobe/ImageMatchActivity.java');
+ assert.match(d,/!routeSpawns\.equals\(templateNames\)/);
+ assert.match(d,/State\.AMBIGUOUS_ROUTE/);
+ assert.doesNotMatch(d,/android\.|ProbeService|dispatchGesture|startActivity/);
+ assert.match(ui,/OfflineSceneRouteDiagnostic\.compare\(result,expectedCandidates,routeLabels\)/);
+ assert.match(ui,/不自动切换或执行/);
+});

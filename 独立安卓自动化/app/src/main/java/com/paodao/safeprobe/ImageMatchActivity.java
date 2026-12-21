@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.net.Uri;
@@ -88,7 +89,7 @@ public final class ImageMatchActivity extends Activity {
         clearRegion.setOnClickListener(v -> { left.setText(""); top.setText(""); right.setText(""); bottom.setText(""); preview.clearMarker(); status.setText("搜索范围已改为全图；尚未匹配。"); });
         threshold=numberField(root,"相似度百分比（90–100）"); threshold.setText("100");
         run=new Button(this); run.setText("开始离线比较"); root.addView(run);
-        TextView multiHelp=new TextView(this); multiHelp.setText("多场景静态图片诊断：将当前模板命名后加入候选（最多8个），再选择要比较的画面。共享上方区域和相似度，结果只用于人工核对，不识别实时画面、不执行动作。离开页面后候选会丢失。"); root.addView(multiHelp);
+        TextView multiHelp=new TextView(this); multiHelp.setText("多场景静态图片诊断：将当前模板命名后加入候选（最多8个），再选择要比较的画面。若模板名称与所有路线出生点文字完全对应，可显示供人工核对的路线候选；只比较手选静态图，不识别实时画面、不切换或执行路线。离开页面后模板候选丢失。"); root.addView(multiHelp);
         sceneName=new EditText(this); sceneName.setSingleLine(true); sceneName.setHint("场景名称（最多40字）"); sceneName.setFilters(new InputFilter[]{new InputFilter.LengthFilter(40)}); root.addView(sceneName);
         addScene=new Button(this); addScene.setText("将当前模板加入场景候选"); root.addView(addScene);
         clearScenes=new Button(this); clearScenes.setText("清空场景候选"); root.addView(clearScenes);
@@ -223,6 +224,14 @@ public final class ImageMatchActivity extends Activity {
                 +"，错场景 "+audit.count(RecognitionAudit.Verdict.WRONG_SCENE)+"，漏报 "+audit.count(RecognitionAudit.Verdict.MISSED_SCENE)
                 +"，未判定 "+audit.count(RecognitionAudit.Verdict.INCONCLUSIVE)+"。仅针对手选静态图片。");
     }
+    private List<OfflineSpawnSelection.Entry> routeCandidatesForDiagnostic() {
+        SharedPreferences route=getSharedPreferences("route_draft_v1",MODE_PRIVATE);
+        String[] keys={"name","spawn","steps","action_name","action_snapshot","profile_snapshot"};
+        String[] values=new String[keys.length];
+        for (int i=0;i<keys.length;i++) values[i]=route.getString(keys[i],"");
+        String archive=new RouteArchive(values).encode();
+        return OfflineRouteCandidates.snapshot(archive,getSharedPreferences("route_library_v1",MODE_PRIVATE).getString("data","ROUTELIB1"));
+    }
     private void scanScenes() {
         if (frame == null) { status.setText("请先选择画面图。"); return; }
         final List<OfflineSceneScanner.Candidate> candidates;
@@ -234,6 +243,10 @@ public final class ImageMatchActivity extends Activity {
         if (selected < 1 || selected > names.size()+1) { status.setText("请先选择本张图片的人工标注。"); return; }
         final String expected=selected==1 ? null : names.get(selected-2);
         final Set<String> expectedCandidates=new HashSet<>(names);
+        List<OfflineSpawnSelection.Entry> routeSnapshot;
+        try { routeSnapshot=routeCandidatesForDiagnostic(); }
+        catch (RuntimeException e) { routeSnapshot=null; }
+        final List<OfflineSpawnSelection.Entry> routeLabels=routeSnapshot;
         Image f=frame; preview.clearMarker(); busy(true); status.setText("正在离线比较场景候选……");
         worker.execute(() -> {
             long timestamp=SystemClock.elapsedRealtime(); // Static file comparison, not live capture.
@@ -245,7 +258,16 @@ public final class ImageMatchActivity extends Activity {
                 case CONFLICT: message="场景候选冲突或匹配位置不唯一，需人工核对。"; break;
                 default: message="候选无效、计算量超限或比较超时；没有识别结果。";
             }
-            final String text=message;
+            OfflineSceneRouteDiagnostic.Result route=OfflineSceneRouteDiagnostic.compare(result,expectedCandidates,routeLabels);
+            String routeMessage;
+            switch (route.state) {
+                case MANUAL_CANDIDATE: routeMessage="静态图对应的待核对路线候选："+route.route+"；不自动切换或执行。"; break;
+                case INCOMPLETE_LABEL_SET: routeMessage="模板名称未覆盖全部路线出生点或含多余名称，未关联路线。"; break;
+                case AMBIGUOUS_ROUTE: routeMessage="该出生点对应多条路线，未选择路线。"; break;
+                case IMAGE_UNDECIDED: routeMessage="图片比较未确定唯一场景，未选择路线。"; break;
+                default: routeMessage="路线快照不可用或冲突，未关联路线。";
+            }
+            final String text=message+" "+routeMessage+" 仅限手选静态图和加载时快照，不能证明实机识别。";
             runOnUiThread(() -> { if (!destroyed) {
                 try { audit.record(expectedCandidates,expected,result.state,result.scene); renderAudit(); expectedScene.setSelection(0); status.setText(text+" 已按你的人工标注计入统计；下次请重新标注。"); }
                 catch (IllegalArgumentException e) { status.setText(text+" 统计记录失败。"); }
