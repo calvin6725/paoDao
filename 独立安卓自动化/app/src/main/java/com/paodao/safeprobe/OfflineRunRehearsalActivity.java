@@ -22,7 +22,7 @@ public final class OfflineRunRehearsalActivity extends Activity {
     private List<OfflineSpawnSelection.Entry> candidates;
     private Spinner scenario,outcome,lootEvent,exitEvent;
     private EditText before,after,assumedSpawn,stages;
-    private TextView stageActions;
+    private TextView stageActions,continuityDetail;
     private TextView status,detail;
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -48,6 +48,8 @@ public final class OfflineRunRehearsalActivity extends Activity {
         Button result=button(root,"模拟已核验结果");
         Button stop=button(root,"停止本次文字演练（不是急停）");
         Button suite=button(root,"运行虚构故障演练（不操作设备）");
+        Button continuity=button(root,"定位相邻检查点文字不一致");
+        continuityDetail=new TextView(this); root.addView(continuityDetail);
         TextView stageNote=new TextView(this);
         stageNote.setText("路线阶段文字审阅：按动作序号每步填一行：移动、搜索、其他或撤离。可确认后保存一份本机草稿，未保存更改会在重新加载时丢失。只检查文字，不识别或运行。"); root.addView(stageNote);
         stageActions=new TextView(this); root.addView(stageActions);
@@ -101,6 +103,21 @@ public final class OfflineRunRehearsalActivity extends Activity {
             if (!ready()) return;
             OfflineFaultSuite.Report report=OfflineFaultSuite.run(suiteActions,suiteCheckpoints);
             render("虚构故障演练："+report.passed+"/"+report.checks+" 项符合预期；相邻检查点文字不连续："+report.discontinuities+" 处。"+(report.failures.isEmpty() ? "" : "未符合预期："+report.failures+"。")+"该演练用预期标签造数据，不验证实际路线、识别或触控。");
+        });
+        continuity.setOnClickListener(v -> {
+            if (!ready()) return;
+            try {
+                RouteContinuityReview.Report report=RouteContinuityReview.review(suiteActions,suiteCheckpoints);
+                StringBuilder text=new StringBuilder("已加载的检查点文字：共 ").append(report.actionCount)
+                        .append(" 步，不一致 ").append(report.gaps.size()).append(" 处。\n");
+                for (RouteContinuityReview.Gap gap:report.gaps) {
+                    text.append("步骤 ").append(gap.previousAction).append("（动作原文第 ").append(gap.previousSourceLine)
+                            .append(" 行）后：").append(gap.previousAfter).append("；步骤 ").append(gap.nextAction)
+                            .append("（原文第 ").append(gap.nextSourceLine).append(" 行）前：").append(gap.nextBefore).append("\n");
+                }
+                text.append("仅比较手填名称；相同不代表画面或路线真实连续，不同也不一定是错误。修改后请重新加载。");
+                continuityDetail.setText(text.toString());
+            } catch (IllegalArgumentException e) { continuityDetail.setText("检查点或动作无效，未生成报告；请重新加载核对。"); }
         });
         reviewStages.setOnClickListener(v -> {
             if (!ready()) return;
@@ -181,6 +198,7 @@ public final class OfflineRunRehearsalActivity extends Activity {
         } catch (RuntimeException e) { return "旧阶段草稿属于其他路线或数据无效，保留原数据但不载入；请人工核对。"; }
     }
     private void load(boolean strict) {
+        continuityDetail.setText("尚未检查当前加载内容的相邻文字。");
         if (rehearsal!=null) rehearsal.stop(); rehearsal=null; suiteActions=null; suiteCheckpoints=null; routeName=null; routeSpawn=null; loadedArchive=null; candidates=null;
         stages.setText(""); stageActions.setText("未加载路线动作。");
         try {

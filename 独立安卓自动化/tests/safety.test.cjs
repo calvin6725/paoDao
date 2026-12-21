@@ -520,3 +520,11 @@ test('known template source images are not validation results or route candidate
  assert.match(ui,/不关联路线、不计入验证统计/);
  assert.match(ui,/result\.width,result\.height,null,frame\.sample/);
 });
+test('route continuity review reports adjacent labels without device operations',()=>{
+ const r=read('java/com/paodao/safeprobe/RouteContinuityReview.java');
+ const ui=read('java/com/paodao/safeprobe/OfflineRunRehearsalActivity.java');
+ assert.match(r,/checkpoints\.after\(i-1\)\.equals\(checkpoints\.before\(i\)\)/);
+ assert.match(ui,/RouteContinuityReview\.review\(suiteActions,suiteCheckpoints\)/);
+ assert.match(ui,/相同不代表画面或路线真实连续/);
+ assert.doesNotMatch(r,/android\.|ProbeService|dispatchGesture|startActivity/);
+});
