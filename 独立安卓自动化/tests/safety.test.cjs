@@ -392,3 +392,11 @@ test('spawn choice is synthetic, exact and not a real route dispatch',()=>{
  assert.match(ui,/Collections\.singletonList\(new OfflineSpawnSelection\.Entry\(routeSpawn,routeName\)\)/);
  assert.match(ui,/rehearsal\.advance\(OfflineRunSession\.Phase\.IDENTIFY,same,observation\(\)\)/);
 });
+test('route stage review is text-only and does not grant execution',()=>{
+ const review=read('java/com/paodao/safeprobe/RouteStageReview.java');
+ const ui=read('java/com/paodao/safeprobe/OfflineRunRehearsalActivity.java');
+ assert.doesNotMatch(review,/android\.|ProbeService|dispatchGesture|startActivity|OfflineSceneScanner/);
+ assert.match(review,/NON_EXIT_AFTER_EXIT/);
+ assert.match(ui,/RouteStageReview\.review\(suiteActions,stages\.getText\(\)\.toString\(\)\)/);
+ assert.match(ui,/仅审阅文字，不证明动作、路线或撤离有效/);
+});

@@ -19,7 +19,8 @@ public final class OfflineRunRehearsalActivity extends Activity {
     private boolean wasPaused;
     private String suiteActions,suiteCheckpoints,routeName,routeSpawn;
     private Spinner scenario,outcome;
-    private EditText before,after,assumedSpawn;
+    private EditText before,after,assumedSpawn,stages;
+    private TextView stageActions;
     private TextView status,detail;
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -38,6 +39,12 @@ public final class OfflineRunRehearsalActivity extends Activity {
         Button result=button(root,"模拟已核验结果");
         Button stop=button(root,"停止本次文字演练（不是急停）");
         Button suite=button(root,"运行虚构故障演练（不操作设备）");
+        TextView stageNote=new TextView(this);
+        stageNote.setText("路线阶段文字审阅：按下面的动作序号，每步填一行：移动、搜索、其他或撤离。仅检查人工标注的顺序，不识别、不运行；未保存，重新加载会清空。"); root.addView(stageNote);
+        stageActions=new TextView(this); root.addView(stageActions);
+        stages=new EditText(this); stages.setSingleLine(false); stages.setMinLines(3);
+        stages.setHint("每步一行，如：移动\n搜索\n撤离"); stages.setFilters(new InputFilter[]{new InputFilter.LengthFilter(1000)}); root.addView(stages);
+        Button reviewStages=button(root,"审阅路线阶段（仅文字）");
         Button reload=button(root,"重新加载已保存路线和检查点");
         status=new TextView(this); root.addView(status);
         advance.setOnClickListener(v -> {
@@ -69,6 +76,20 @@ public final class OfflineRunRehearsalActivity extends Activity {
             OfflineFaultSuite.Report report=OfflineFaultSuite.run(suiteActions,suiteCheckpoints);
             render("虚构故障演练："+report.passed+"/"+report.checks+" 项符合预期；相邻检查点文字不连续："+report.discontinuities+" 处。"+(report.failures.isEmpty() ? "" : "未符合预期："+report.failures+"。")+"该演练用预期标签造数据，不验证实际路线、识别或触控。");
         });
+        reviewStages.setOnClickListener(v -> {
+            if (!ready()) return;
+            RouteStageReview.Result r=RouteStageReview.review(suiteActions,stages.getText().toString());
+            String message;
+            switch (r.status) {
+                case OK: message="阶段文字检查完成：移动 "+r.moveCount+"、搜索 "+r.searchCount+"、其他 "+r.otherCount+"、撤离 "+r.exitCount+"。"; break;
+                case COUNT_MISMATCH: message="请按动作序号填写 "+r.actionCount+" 行阶段标签。"; break;
+                case INVALID_STAGE: message="第 "+r.actionIndex+" 步的阶段标签无效。"; break;
+                case EXIT_MISSING: message="未标注撤离阶段；如果这只是路线片段，请人工确认。"; break;
+                case NON_EXIT_AFTER_EXIT: message="第 "+r.actionIndex+" 步排在撤离阶段之后；请人工核对。"; break;
+                default: message="动作或阶段文字无效。";
+            }
+            render(message+" 仅审阅文字，不证明动作、路线或撤离有效。");
+        });
         reload.setOnClickListener(v -> load());
         ScrollView scroll=new ScrollView(this); scroll.addView(root); setContentView(scroll); load();
     }
@@ -88,6 +109,7 @@ public final class OfflineRunRehearsalActivity extends Activity {
     private boolean ready() { if (rehearsal!=null) return true; status.setText("未加载有效路线和检查点。"); return false; }
     private void load() {
         if (rehearsal!=null) rehearsal.stop(); rehearsal=null; suiteActions=null; suiteCheckpoints=null; routeName=null; routeSpawn=null;
+        stages.setText(""); stageActions.setText("未加载路线动作。");
         try {
             SavedRouteContext route=SavedRouteContext.read(this);
             SharedPreferences saved=getSharedPreferences("checkpoint_draft_v1",MODE_PRIVATE);
@@ -96,6 +118,9 @@ public final class OfflineRunRehearsalActivity extends Activity {
             RouteArchive archive=RouteArchive.decode(route.archive);
             rehearsal=new OfflineRouteRehearsal(route.actions,text); suiteActions=route.actions; suiteCheckpoints=text;
             routeName=archive.get(0); routeSpawn=archive.get(1); assumedSpawn.setText(""); before.setText(""); after.setText(""); scenario.setSelection(0); outcome.setSelection(0);
+            CompiledPlan plan=CompiledPlan.compile(route.actions); StringBuilder actionList=new StringBuilder("已加载的动作（仅文字）：");
+            for (int i=0;i<plan.size();i++) actionList.append("\n").append(i+1).append(". ").append(plan.action(i).source);
+            stageActions.setText(actionList.toString());
             render("已加载已保存路线和检查点。所有状态均为人工假设。");
         } catch (IllegalArgumentException e) { detail.setText("没有可用演练。"); status.setText("无法加载：请保存并核对路线绑定、设备配置和逐步检查点。"); }
     }
