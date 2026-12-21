@@ -25,6 +25,23 @@ public class OfflineSceneScannerTest {
         r=scan(new int[]{W,R,B},()->110,candidate("white",W),candidate("red",R));
         assertEquals(OfflineSceneScanner.State.CONFLICT,r.state); assertNull(r.scene);
     }
+    @Test public void variantsCombineOnlyWithinTheSameScene() {
+        OfflineSceneScanner.Candidate a=new OfflineSceneScanner.Candidate("variant-a","east",new int[]{W},1,1,0,0,3,1,10000,0);
+        OfflineSceneScanner.Candidate b=new OfflineSceneScanner.Candidate("variant-b","east",new int[]{R},1,1,0,0,3,1,10000,0);
+        OfflineSceneScanner.Candidate c=new OfflineSceneScanner.Candidate("variant-c","west",new int[]{R},1,1,0,0,3,1,10000,0);
+        OfflineSceneScanner.Result r=scan(new int[]{W,R,B},()->110,a,b);
+        assertEquals(OfflineSceneScanner.State.OBSERVED_SINGLE_CANDIDATE,r.state); assertEquals("east",r.scene);
+        r=scan(new int[]{W,R,B},()->110,a,b,c); assertEquals(OfflineSceneScanner.State.CONFLICT,r.state);
+        r=scan(new int[]{W,W,R},()->110,a,b); assertEquals(OfflineSceneScanner.State.CONFLICT,r.state);
+        r=scan(new int[]{B,B,B},()->110,a,b); assertEquals(OfflineSceneScanner.State.UNKNOWN,r.state);
+    }
+    @Test public void variantIdsAndSceneNamesAreValidated() {
+        OfflineSceneScanner.Candidate a=new OfflineSceneScanner.Candidate("same","east",new int[]{W},1,1,0,0,3,1,10000,0);
+        OfflineSceneScanner.Candidate b=new OfflineSceneScanner.Candidate("same","west",new int[]{R},1,1,0,0,3,1,10000,0);
+        assertEquals(OfflineSceneScanner.State.INVALID_OR_EXPIRED,scan(new int[]{W,R,B},()->110,a,b).state);
+        OfflineSceneScanner.Candidate bad=new OfflineSceneScanner.Candidate("valid"," bad",new int[]{W},1,1,0,0,3,1,10000,0);
+        assertEquals(OfflineSceneScanner.State.INVALID_OR_EXPIRED,scan(new int[]{W,R,B},()->110,bad).state);
+    }
     @Test public void expiryAndClockRegressionDuringScanFailClosed() {
         final long[] ticks={110,111,201}; final int[] i={0};
         OfflineSceneScanner.Result r=scan(new int[]{B,W,B},()->ticks[i[0]++],candidate("white",W));

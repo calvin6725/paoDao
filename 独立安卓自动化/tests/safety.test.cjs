@@ -490,7 +490,16 @@ test('offline coverage reports missing labels without claiming visual recognitio
  const c=read('java/com/paodao/safeprobe/OfflineRouteCoverage.java');
  const ui=read('java/com/paodao/safeprobe/ImageMatchActivity.java');
  assert.match(c,/missing\.removeAll\(names\)/); assert.match(c,/duplicate\.add\(route\.spawn\)/);
- assert.match(ui,/OfflineRouteCoverage\.check\(routeCandidatesForDiagnostic\(\),bank\.names\(\)\)/);
+ assert.match(ui,/OfflineRouteCoverage\.check\(routeCandidatesForDiagnostic\(\),bank\.names\(\),bank\.size\(\)\)/);
  assert.match(ui,/不代表实际出生点覆盖或识别准确率/);
  assert.doesNotMatch(c,/android\.|ProbeService|dispatchGesture|startActivity/);
+});
+test('static same-scene variants share a label but remain bounded and offline',()=>{
+ const b=read('java/com/paodao/safeprobe/OfflineTemplateBank.java');
+ const s=read('java/com/paodao/safeprobe/OfflineSceneScanner.java');
+ const ui=read('java/com/paodao/safeprobe/ImageMatchActivity.java');
+ assert.match(b,/MAX_ENTRIES=8/); assert.match(b,/new OfflineSceneScanner\.Candidate\("variant-"\+\(\+\+variant\),e\.name/);
+ assert.match(s,/grouped\.get\(c\.scene\)/); assert.match(s,/TemplateMatcher\.Status\.AMBIGUOUS/);
+ assert.match(ui,/增加模板可能增加误报/);
+ assert.doesNotMatch(b+s,/dispatchGesture|ProbeService|startService/);
 });

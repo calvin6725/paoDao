@@ -89,7 +89,7 @@ public final class ImageMatchActivity extends Activity {
         clearRegion.setOnClickListener(v -> { left.setText(""); top.setText(""); right.setText(""); bottom.setText(""); preview.clearMarker(); status.setText("搜索范围已改为全图；尚未匹配。"); });
         threshold=numberField(root,"相似度百分比（90–100）"); threshold.setText("100");
         run=new Button(this); run.setText("开始离线比较"); root.addView(run);
-        TextView multiHelp=new TextView(this); multiHelp.setText("多场景静态图片诊断：将当前模板命名后加入候选（最多8个），再选择要比较的画面。若模板名称与所有路线出生点文字完全对应，可显示供人工核对的路线候选；只比较手选静态图，不识别实时画面、不切换或执行路线。离开页面后模板候选丢失。"); root.addView(multiHelp);
+        TextView multiHelp=new TextView(this); multiHelp.setText("多场景静态图片诊断：将当前模板命名后加入候选（总共最多8张）；同名不同图片属于同一场景。增加模板可能增加误报，需用独立图片验证。再选择要比较的画面。若模板名称与所有路线出生点文字完全对应，可显示供人工核对的路线候选；只比较手选静态图，不识别实时画面、不切换或执行路线。离开页面后模板候选丢失。"); root.addView(multiHelp);
         sceneName=new EditText(this); sceneName.setSingleLine(true); sceneName.setHint("场景名称（最多40字）"); sceneName.setFilters(new InputFilter[]{new InputFilter.LengthFilter(40)}); root.addView(sceneName);
         addScene=new Button(this); addScene.setText("将当前模板加入场景候选"); root.addView(addScene);
         clearScenes=new Button(this); clearScenes.setText("清空场景候选"); root.addView(clearScenes);
@@ -216,7 +216,8 @@ public final class ImageMatchActivity extends Activity {
     }
     private void renderBank() {
         if (coverageStatus!=null) coverageStatus.setText("模板候选已变化，请重新核对路线名称；不代表真实出生点覆盖。");
-        List<String> names=bank.names(); bankStatus.setText("候选（仅内存）："+(names.isEmpty() ? "无" : android.text.TextUtils.join("、",names)));
+        List<String> names=bank.names(); List<String> descriptions=bank.descriptions();
+        bankStatus.setText("候选（仅内存，共"+bank.size()+"张模板）："+(names.isEmpty() ? "无" : android.text.TextUtils.join("、",descriptions)));
         List<String> labels=new ArrayList<>(); labels.add("请选择人工标注"); labels.add("人工标注：不属于任何候选");
         for (String name:names) labels.add("人工标注："+name);
         ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,labels);
@@ -238,11 +239,13 @@ public final class ImageMatchActivity extends Activity {
     }
     private void checkCoverage() {
         try {
-            OfflineRouteCoverage.Report r=OfflineRouteCoverage.check(routeCandidatesForDiagnostic(),bank.names());
+            OfflineRouteCoverage.Report r=OfflineRouteCoverage.check(routeCandidatesForDiagnostic(),bank.names(),bank.size());
             coverageStatus.setText("本机路线出生点文字："+r.uniqueSpawns+" 个；未添加同名模板："+displayLabels(r.missing)
                     +"；多余模板名："+displayLabels(r.extra)+"；对应多条路线："+displayLabels(r.ambiguous)
                     +"；超过模板名称40字限制："+displayLabels(r.tooLong)
                     +(r.exceedsTemplateCapacity ? "；出生点数超过8个模板上限" : "")
+                    +"；当前模板 "+r.templateCount+" 张，剩余 "+r.remainingSlots+" 个位置"
+                    +(r.missingExceedsRemainingSlots ? "，不足以给每个缺失出生点添加一张模板" : "")
                     +"。只核对加载时文字，不检查图片内容，也不代表实际出生点覆盖或识别准确率。");
         } catch (RuntimeException e) { coverageStatus.setText("无法核对：当前路线或路线库缺失、损坏或同名快照不一致。未识别图片。"); }
     }

@@ -12,13 +12,22 @@ public class OfflineTemplateBankTest {
         r=OfflineSceneScanner.scan(new int[]{W,R,B},3,1,100,100,bank.candidates("","","","","100",3,1),()->101);
         assertEquals(OfflineSceneScanner.State.CONFLICT,r.state); assertNull(r.scene);
     }
-    @Test public void rejectsDuplicatesInvalidAndOversized() {
+    @Test public void rejectsIdenticalSameSceneInvalidAndOversized() {
         OfflineTemplateBank bank=new OfflineTemplateBank(); bank.add("white",new int[]{W},1,1);
-        try { bank.add("white",new int[]{R},1,1); fail(); } catch (IllegalArgumentException expected) { }
+        try { bank.add("white",new int[]{W},1,1); fail(); } catch (IllegalArgumentException expected) { }
         try { bank.add("x",new int[]{0},1,1); fail(); } catch (IllegalArgumentException expected) { }
         try { bank.add(" x",new int[]{W},1,1); fail(); } catch (IllegalArgumentException expected) { }
         try { bank.add("x",new int[200001],200001,1); fail(); } catch (IllegalArgumentException expected) { }
         assertEquals(1,bank.size()); bank.clear(); assertEquals(0,bank.size());
+    }
+    @Test public void sameSceneMayHaveDistinctTemplatesAndOneLabel() {
+        OfflineTemplateBank bank=new OfflineTemplateBank(); bank.add("出生点",new int[]{W},1,1); bank.add("出生点",new int[]{R},1,1);
+        assertEquals(2,bank.size()); assertEquals(1,bank.names().size()); assertEquals("出生点（2张）",bank.descriptions().get(0));
+        OfflineSceneScanner.Result r=OfflineSceneScanner.scan(new int[]{W,R,B},3,1,100,100,bank.candidates("","","","","100",3,1),()->101);
+        assertEquals(OfflineSceneScanner.State.OBSERVED_SINGLE_CANDIDATE,r.state); assertEquals("出生点",r.scene);
+        bank.add("其他出生点",new int[]{W},1,1);
+        r=OfflineSceneScanner.scan(new int[]{W,R,B},3,1,100,100,bank.candidates("","","","","100",3,1),()->101);
+        assertEquals(OfflineSceneScanner.State.CONFLICT,r.state);
     }
     @Test public void everyTemplateMustFitTheRegion() {
         OfflineTemplateBank bank=new OfflineTemplateBank(); bank.add("wide",new int[]{W,W},2,1);
