@@ -536,3 +536,11 @@ test('read-only step table joins loaded action snapshot and checkpoint labels',(
  assert.match(ui,/仅展示已加载快照，不能验证画面、动作或路线/);
  assert.doesNotMatch(table,/android\.|ProbeService|dispatchGesture|startActivity/);
 });
+test('route notes preview is manual and does not save or generate actions',()=>{
+ const d=read('java/com/paodao/safeprobe/RouteNotesDraft.java');
+ const ui=read('java/com/paodao/safeprobe/RouteDraftActivity.java');
+ assert.match(d,/待补充/); assert.match(ui,/RouteNotesDraft\.prepare/);
+ assert.match(ui,/确认将替换当前步骤输入框，不会保存/);
+ assert.match(ui,/original\.equals\(steps\.getText\(\)\.toString\(\)\)/);
+ assert.doesNotMatch(d,/android\.|ProbeService|dispatchGesture|startActivity/);
+});

@@ -43,6 +43,26 @@ public final class RouteDraftActivity extends Activity {
         spawn.setText(routePrefs.getString("spawn", ""));
         steps.setText(routePrefs.getString("steps", ""));
         displayedRoute=readRoute();
+        TextView guide=new TextView(this);
+        guide.setText("路线资料整理（仅本页临时输入，不自动保存）：可先填写已知信息；未知项保留待补充，不生成动作或坐标。出生点使用上方输入框。"); root.addView(guide);
+        EditText mapNote=field(root,"地图名称（可留空）",160,false);
+        EditText searchNote=field(root,"途经或搜索点，按顺序描述（可留空）",160,false);
+        EditText forkNote=field(root,"岔路或注意事项（可留空）",160,false);
+        EditText exitNote=field(root,"撤离点（可留空）",160,false);
+        Button prepareNotes=new Button(this); prepareNotes.setText("预览路线资料并填入步骤"); root.addView(prepareNotes);
+        prepareNotes.setOnClickListener(v -> {
+            final RouteNotesDraft.Result draft;
+            try { draft=RouteNotesDraft.prepare(mapNote.getText().toString(),spawn.getText().toString(),searchNote.getText().toString(),forkNote.getText().toString(),exitNote.getText().toString()); }
+            catch (IllegalArgumentException e) { status.setText(e.getMessage()+"；没有修改步骤。"); return; }
+            final String original=steps.getText().toString();
+            new AlertDialog.Builder(this).setTitle("预览路线资料（未保存）")
+                    .setMessage(draft.steps+"\n\n待补充 "+draft.missing+" 项。确认将替换当前步骤输入框，不会保存，也不会修改已保存路线或绑定；如需保留旧文字请取消。")
+                    .setNegativeButton("取消",null).setPositiveButton("替换输入框",(d,w) -> {
+                        if (!original.equals(steps.getText().toString())) { status.setText("步骤输入已变化，未替换；请重新预览。"); return; }
+                        steps.setText(draft.steps);
+                        status.setText("已填入未保存的资料草稿；仍须人工补全核对。要保存请使用下方保存按钮，其绑定清除规则不变。");
+                    }).show();
+        });
         TextView label = new TextView(this); label.setText("选择已保存的动作方案："); root.addView(label);
         plans = new Spinner(this); root.addView(plans);
         Button refresh = new Button(this); refresh.setText("刷新方案列表"); root.addView(refresh);
