@@ -374,3 +374,12 @@ test('single test gesture watchdog only locks and cannot reschedule gestures',()
  assert.match(g,/now>=deadline/); assert.match(g,/if \(locked \|\| token==null \|\| active!=token\) return false/);
  assert.doesNotMatch(s,/scheduleAtFixedRate|continueStroke/);
 });
+test('synthetic fault suite stays separate from device action and actual observation',()=>{
+ const suite=read('java/com/paodao/safeprobe/OfflineFaultSuite.java');
+ const ui=read('java/com/paodao/safeprobe/OfflineRunRehearsalActivity.java');
+ assert.match(suite,/BEFORE_UNKNOWN, AFTER_UNKNOWN, INVENTORY_UNCERTAIN, USER_STOP/);
+ assert.match(suite,/targets=\{0,plan\.size\(\)\/2,plan\.size\(\)-1\}/);
+ assert.doesNotMatch(suite,/android\.|ProbeService|dispatchGesture|Thread\.sleep|startActivity/);
+ assert.match(ui,/演练用预期标签造数据，不验证实际路线、识别或触控/);
+ assert.match(ui,/OfflineFaultSuite\.run\(suiteActions,suiteCheckpoints\)/);
+});
