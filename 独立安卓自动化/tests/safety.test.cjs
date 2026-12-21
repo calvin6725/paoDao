@@ -467,3 +467,13 @@ test('static image route diagnostic only reports manual candidates',()=>{
  assert.match(ui,/OfflineSceneRouteDiagnostic\.compare\(result,expectedCandidates,routeLabels\)/);
  assert.match(ui,/不自动切换或执行/);
 });
+test('rehearsal annotations transfer is manual bounded and route-matched',()=>{
+ const m=read('AndroidManifest.xml'); const a=read('java/com/paodao/safeprobe/RehearsalTransferActivity.java');
+ const c=read('java/com/paodao/safeprobe/RehearsalArchive.java');
+ assert.match(m,/android:name="\.RehearsalTransferActivity" android:exported="false"/);
+ assert.match(a,/Intent\.ACTION_CREATE_DOCUMENT/); assert.match(a,/Intent\.ACTION_OPEN_DOCUMENT/);
+ assert.match(a,/!archive\.route\.equals\(currentRoute\(\)\)/);
+ assert.match(a,/!Arrays\.equals\(before,savedState\(target\)\)/);
+ assert.match(c,/MAX_BYTES=200000/); assert.match(c,/CheckpointPlan\.load\(route,route,checkpoints,parsed\.get\(4\)\)/);
+ assert.doesNotMatch(a+c,/dispatchGesture|ProbeService|startService|OfflineSceneScanner/);
+});

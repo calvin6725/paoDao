@@ -52,6 +52,7 @@ public final class RouteDraftActivity extends Activity {
         Button bind = new Button(this); bind.setText("保存路线并绑定所选方案"); root.addView(bind);
         Button inspect = new Button(this); inspect.setText("检查已保存的草稿绑定"); root.addView(inspect);
         Button checkpoints = new Button(this); checkpoints.setText("编辑已保存路线的检查点"); root.addView(checkpoints);
+        Button transferRehearsal = new Button(this); transferRehearsal.setText("备份或恢复检查点和阶段标签"); root.addView(transferRehearsal);
         Button runRehearsal = new Button(this); runRehearsal.setText("完整单局文字演练（不执行）"); root.addView(runRehearsal);
         Button rehearse = new Button(this); rehearse.setText("模拟已保存的路线绑定（不执行）"); root.addView(rehearse);
         status = new TextView(this); root.addView(status);
@@ -64,6 +65,7 @@ public final class RouteDraftActivity extends Activity {
         bind.setOnClickListener(v -> save(true));
         inspect.setOnClickListener(v -> inspectSaved());
         checkpoints.setOnClickListener(v -> startActivity(new Intent(this, CheckpointEditorActivity.class)));
+        transferRehearsal.setOnClickListener(v -> startActivity(new Intent(this, RehearsalTransferActivity.class)));
         runRehearsal.setOnClickListener(v -> startActivity(new Intent(this, OfflineRunRehearsalActivity.class)));
         rehearse.setOnClickListener(v -> startActivity(new Intent(this, CheckpointSimulationActivity.class).putExtra("bound_route",true)));
         scroll.addView(root); setContentView(scroll); refreshPlans();
