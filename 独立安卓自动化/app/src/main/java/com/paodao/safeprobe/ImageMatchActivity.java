@@ -41,7 +41,7 @@ public final class ImageMatchActivity extends Activity {
     }
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private final OfflineTemplateBank bank=new OfflineTemplateBank();
-    private final RecognitionAudit audit=new RecognitionAudit();
+    private final OfflineAuditSession audit=new OfflineAuditSession();
     private Image frame,template;
     private TextView status, selection, bankStatus, auditStatus,coverageStatus;
     private Spinner expectedScene;
@@ -98,7 +98,7 @@ public final class ImageMatchActivity extends Activity {
         checkCoverage=new Button(this); checkCoverage.setText("核对路线出生点模板名称（离线）"); root.addView(checkCoverage);
         coverageStatus=new TextView(this); coverageStatus.setText("尚未核对本机路线及模板名称。结果仅基于本地草稿，不代表真实出生点或识别准确率。"); root.addView(coverageStatus);
         checkCoverage.setOnClickListener(v -> checkCoverage());
-        TextView auditHelp=new TextView(this); auditHelp.setText("人工标注：每次比较前选出你认为图片属于哪个候选，或不属于任何候选。统计只记录本页内存，依赖人工标注，不代表实机准确率；修改候选会清空统计，修改搜索区域或阈值不会清空，会混合不同设置。"); root.addView(auditHelp);
+        TextView auditHelp=new TextView(this); auditHelp.setText("人工标注：每次比较前选择图片所属候选或不属于任何候选。仅记录本页内存；相同像素的图片会被提示可能重复而不计数，参数变化后下一次有效记录会重置统计。指纹可能碰撞或漏掉修改过的副本，不能证明样本独立或实机准确率。"); root.addView(auditHelp);
         expectedScene=new Spinner(this); root.addView(expectedScene);
         auditStatus=new TextView(this); root.addView(auditStatus);
         clearAudit=new Button(this); clearAudit.setText("清空人工标注统计"); root.addView(clearAudit);
@@ -252,11 +252,14 @@ public final class ImageMatchActivity extends Activity {
     private String displayLabels(List<String> labels) { return labels.isEmpty() ? "无" : android.text.TextUtils.join("、",labels); }
     private void scanScenes() {
         if (frame == null) { status.setText("请先选择画面图。"); return; }
+        final String roiLeft=left.getText().toString(), roiTop=top.getText().toString(), roiRight=right.getText().toString(),
+                roiBottom=bottom.getText().toString(), similarity=threshold.getText().toString();
         final List<OfflineSceneScanner.Candidate> candidates;
-        try { candidates=bank.candidates(left.getText().toString(),top.getText().toString(),right.getText().toString(),bottom.getText().toString(),
-                    threshold.getText().toString(),frame.width,frame.height); }
-        catch (IllegalArgumentException e) { status.setText(e.getMessage()+"；未比较。"); return; }
-        if (audit.total() >= RecognitionAudit.MAX_RECORDS) { status.setText("统计已满，请先清空统计。"); return; }
+        final OfflineAuditSession.Config config;
+        try {
+            candidates=bank.candidates(roiLeft,roiTop,roiRight,roiBottom,similarity,frame.width,frame.height);
+            config=new OfflineAuditSession.Config(roiLeft,roiTop,roiRight,roiBottom,similarity,frame.width,frame.height);
+        } catch (IllegalArgumentException e) { status.setText(e.getMessage()+"；未比较。"); return; }
         final List<String> names=bank.names(); final int selected=expectedScene.getSelectedItemPosition();
         if (selected < 1 || selected > names.size()+1) { status.setText("请先选择本张图片的人工标注。"); return; }
         final String expected=selected==1 ? null : names.get(selected-2);
@@ -269,6 +272,10 @@ public final class ImageMatchActivity extends Activity {
         worker.execute(() -> {
             long timestamp=SystemClock.elapsedRealtime(); // Static file comparison, not live capture.
             OfflineSceneScanner.Result result=OfflineSceneScanner.scan(f.pixels,f.width,f.height,timestamp,5000,candidates,SystemClock::elapsedRealtime);
+            OfflineAuditSession.SampleKey key;
+            try { key=OfflineAuditSession.fingerprint(f.pixels,f.width,f.height); }
+            catch (RuntimeException e) { key=null; }
+            final OfflineAuditSession.SampleKey sample=key;
             String message;
             switch (result.state) {
                 case OBSERVED_SINGLE_CANDIDATE: message="静态图片在所选区域内的唯一候选："+result.scene+"。需人工核对，不代表真实场景或允许执行。"; break;
@@ -287,8 +294,13 @@ public final class ImageMatchActivity extends Activity {
             }
             final String text=message+" "+routeMessage+" 仅限手选静态图和加载时快照，不能证明实机识别。";
             runOnUiThread(() -> { if (!destroyed) {
-                try { audit.record(expectedCandidates,expected,result.state,result.scene); renderAudit(); expectedScene.setSelection(0); status.setText(text+" 已按你的人工标注计入统计；下次请重新标注。"); }
-                catch (IllegalArgumentException e) { status.setText(text+" 统计记录失败。"); }
+                try {
+                    OfflineAuditSession.Record recorded=audit.record(expectedCandidates,expected,result.state,result.scene,config,sample);
+                    renderAudit(); expectedScene.setSelection(0);
+                    String auditMessage=recorded==OfflineAuditSession.Record.DUPLICATE ? " 疑似重复图片，未重复计入统计；如需更正标注可先清空统计。" :
+                            recorded==OfflineAuditSession.Record.RESET_AND_RECORDED ? " 比较参数已变化，旧统计已清空并记录本次。" : " 已按人工标注计入统计。";
+                    status.setText(text+auditMessage+" 样本是否独立仍需人工确认。");
+                } catch (IllegalArgumentException e) { status.setText(text+" 统计未记录："+e.getMessage()); }
                 busy(false);
             } });
         });

@@ -260,7 +260,7 @@ test('multiple scene diagnostics uses bounded in-memory templates without screen
 test('multi-scene statistics rely on user labels and do not control screen',()=>{
  const a=read('java/com/paodao/safeprobe/ImageMatchActivity.java');
  const c=read('java/com/paodao/safeprobe/RecognitionAudit.java');
- assert.match(a,/audit\.record\(expectedCandidates,expected,result\.state,result\.scene\)/);
+ assert.match(a,/audit\.record\(expectedCandidates,expected,result\.state,result\.scene,config,sample\)/);
  assert.match(c,/MAX_RECORDS=100/); assert.match(c,/FALSE_POSITIVE/); assert.match(c,/INCONCLUSIVE/);
  assert.doesNotMatch(a+c,/dispatchGesture|MediaProjection|ProbeService|startService/);
 });
@@ -502,4 +502,12 @@ test('static same-scene variants share a label but remain bounded and offline',(
  assert.match(s,/grouped\.get\(c\.scene\)/); assert.match(s,/TemplateMatcher\.Status\.AMBIGUOUS/);
  assert.match(ui,/增加模板可能增加误报/);
  assert.doesNotMatch(b+s,/dispatchGesture|ProbeService|startService/);
+});
+test('static image audit separates settings and flags possible repeat samples',()=>{
+ const a=read('java/com/paodao/safeprobe/OfflineAuditSession.java');
+ const ui=read('java/com/paodao/safeprobe/ImageMatchActivity.java');
+ assert.match(a,/samples\.contains\(sample\)/); assert.match(a,/audit\.clear\(\); samples\.clear\(\)/);
+ assert.match(ui,/OfflineAuditSession\.fingerprint\(f\.pixels,f\.width,f\.height\)/);
+ assert.match(ui,/样本是否独立仍需人工确认/);
+ assert.doesNotMatch(a,/android\.|ProbeService|dispatchGesture|startActivity/);
 });
