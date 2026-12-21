@@ -528,3 +528,11 @@ test('route continuity review reports adjacent labels without device operations'
  assert.match(ui,/相同不代表画面或路线真实连续/);
  assert.doesNotMatch(r,/android\.|ProbeService|dispatchGesture|startActivity/);
 });
+test('read-only step table joins loaded action snapshot and checkpoint labels',()=>{
+ const table=read('java/com/paodao/safeprobe/RouteStepTable.java');
+ const ui=read('java/com/paodao/safeprobe/OfflineRunRehearsalActivity.java');
+ assert.match(table,/checkpoints\.before\(index\)/); assert.match(table,/checkpoints\.after\(index\)/);
+ assert.match(ui,/RouteStepTable\.build\(suiteActions,suiteCheckpoints\)/);
+ assert.match(ui,/仅展示已加载快照，不能验证画面、动作或路线/);
+ assert.doesNotMatch(table,/android\.|ProbeService|dispatchGesture|startActivity/);
+});
