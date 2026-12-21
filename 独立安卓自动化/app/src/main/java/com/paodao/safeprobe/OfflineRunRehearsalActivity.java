@@ -35,7 +35,7 @@ public final class OfflineRunRehearsalActivity extends Activity {
         Button advance=button(root,"模拟推进一个准备阶段");
         Button begin=button(root,"模拟检查前画面并显示动作");
         TextView lootHelp=new TextView(this);
-        lootHelp.setText("可选的单点物资模拟：先显示当前动作，再依次手选搜索事件。结果都是假设；一旦开始，此模拟点必须结束后才能完成该步，不会自动识别或拾取。"); root.addView(lootHelp);
+        lootHelp.setText("单点物资模拟：先显示当前动作，再依次手选搜索事件。普通模式可选；严格阶段模式中，搜索步必须完成该模拟点。结果都是假设，不会自动识别或拾取。"); root.addView(lootHelp);
         lootEvent=new Spinner(this); lootEvent.setAdapter(adapter(new String[]{"假设开始搜索","假设搜索完成：空","假设搜索完成：发现物资","假设无法到达","假设放弃拾取（未变更）","假设开始拾取（可能变更）","假设拾取后已人工核对","假设搜索结果不明","假设拾取结果不明"})); root.addView(lootEvent);
         Button simulateLoot=button(root,"输入一个假设物资事件");
         Button finish=button(root,"模拟检查后画面并完成一步");
@@ -52,7 +52,8 @@ public final class OfflineRunRehearsalActivity extends Activity {
         Button reviewStages=button(root,"审阅路线阶段（仅文字）");
         Button saveStages=button(root,"保存路线阶段草稿");
         Button deleteStages=button(root,"删除已保存阶段草稿");
-        Button reload=button(root,"重新加载已保存路线和检查点");
+        Button strict=button(root,"按已保存阶段启动严格文字演练");
+        Button reload=button(root,"重新加载普通文字演练");
         status=new TextView(this); root.addView(status);
         advance.setOnClickListener(v -> {
             if (!ready()) return;
@@ -111,10 +112,13 @@ public final class OfflineRunRehearsalActivity extends Activity {
                     boolean ok=getSharedPreferences("route_stage_draft_v1",MODE_PRIVATE).edit().clear().commit();
                     render(ok ? "已删除阶段草稿，当前输入框未清空。" : "删除未确认，请重新加载核对。");
                 }).show());
+        strict.setOnClickListener(v -> new AlertDialog.Builder(this)
+                .setMessage("重新开始会停止本次演练并丢弃未保存输入。严格模式使用已保存的完整阶段草稿，搜索步必须完成假设物资流程；仅是文字模拟，继续吗？")
+                .setNegativeButton("取消",null).setPositiveButton("开始",(d,w) -> load(true)).show());
         reload.setOnClickListener(v -> new AlertDialog.Builder(this)
-                .setMessage("重新加载会停止当前文字演练并丢弃未保存输入，继续吗？")
-                .setNegativeButton("取消",null).setPositiveButton("重新加载",(d,w) -> load()).show());
-        ScrollView scroll=new ScrollView(this); scroll.addView(root); setContentView(scroll); load();
+                .setMessage("重新加载会停止当前文字演练并丢弃未保存输入，切回普通模式，继续吗？")
+                .setNegativeButton("取消",null).setPositiveButton("重新加载",(d,w) -> load(false)).show());
+        ScrollView scroll=new ScrollView(this); scroll.addView(root); setContentView(scroll); load(false);
     }
     private ArrayAdapter<String> adapter(String[] values) {
         ArrayAdapter<String> a=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,values);
@@ -165,7 +169,7 @@ public final class OfflineRunRehearsalActivity extends Activity {
             return "已载入阶段草稿（审阅状态："+result.status+"），仍需人工核对。";
         } catch (RuntimeException e) { return "旧阶段草稿属于其他路线或数据无效，保留原数据但不载入；请人工核对。"; }
     }
-    private void load() {
+    private void load(boolean strict) {
         if (rehearsal!=null) rehearsal.stop(); rehearsal=null; suiteActions=null; suiteCheckpoints=null; routeName=null; routeSpawn=null; loadedArchive=null;
         stages.setText(""); stageActions.setText("未加载路线动作。");
         try {
@@ -174,18 +178,31 @@ public final class OfflineRunRehearsalActivity extends Activity {
             String text=saved.getString("text","");
             CheckpointPlan.load(saved.getString("archive",""),route.archive,text,route.actions);
             RouteArchive archive=RouteArchive.decode(route.archive);
-            rehearsal=new OfflineRouteRehearsal(route.actions,text); suiteActions=route.actions; suiteCheckpoints=text;
+            String strictText=null;
+            if (strict) {
+                SharedPreferences stageSaved=getSharedPreferences("route_stage_draft_v1",MODE_PRIVATE);
+                String stored=stageSaved.getString("archive","");
+                strictText=stageSaved.getString("text","");
+                RouteStageDraft.validate(stored,route.archive,route.actions,strictText);
+                if (RouteStageReview.review(route.actions,strictText).status!=RouteStageReview.Status.OK)
+                    throw new IllegalArgumentException("阶段草稿需完整且顺序通过审阅");
+            }
+            rehearsal=new OfflineRouteRehearsal(route.actions,text,strictText); suiteActions=route.actions; suiteCheckpoints=text;
             loadedArchive=route.archive; routeName=archive.get(0); routeSpawn=archive.get(1); assumedSpawn.setText(""); before.setText(""); after.setText(""); scenario.setSelection(0); outcome.setSelection(0); lootEvent.setSelection(0);
             CompiledPlan plan=CompiledPlan.compile(route.actions); StringBuilder actionList=new StringBuilder("已加载的动作（仅文字）：");
             for (int i=0;i<plan.size();i++) actionList.append("\n").append(i+1).append(". ").append(plan.action(i).source);
             stageActions.setText(actionList.toString());
             render("已加载已保存路线和检查点。"+restoreStageDraft(loadedArchive,suiteActions)+" 所有状态均为人工假设。");
-        } catch (IllegalArgumentException e) { detail.setText("没有可用演练。"); status.setText("无法加载：请保存并核对路线绑定、设备配置和逐步检查点。"); }
+        } catch (IllegalArgumentException | ClassCastException e) {
+            rehearsal=null; detail.setText("没有可用演练。");
+            status.setText(strict ? "严格演练无法加载：请核对路线、检查点及已保存阶段（须含撤离且顺序通过）。" : "无法加载：请保存并核对路线绑定、设备配置和逐步检查点。");
+        }
     }
     private void render(String message) {
         if (rehearsal==null) { status.setText(message); return; }
         String pre=rehearsal.expectedBefore(), post=rehearsal.expectedAfter();
-        detail.setText("已加载路线："+routeName+"；草稿出生点："+routeSpawn+"（均非识别）\n模拟阶段："+rehearsal.phase()+"；已模拟完成 "+rehearsal.completedSteps()+"/"+rehearsal.size()
+        detail.setText("模式："+(rehearsal.strictStages() ? "严格阶段文字演练" : "普通文字演练")+"；已加载路线："+routeName+"；草稿出生点："+routeSpawn+"（均非识别）\n模拟阶段："+rehearsal.phase()+"；已模拟完成 "+rehearsal.completedSteps()+"/"+rehearsal.size()
+                +(rehearsal.currentStage()==null ? "" : "\n当前步骤标注："+rehearsal.currentStage())
                 +(pre == null ? "\n没有剩余步骤。" : "\n当前预期（非识别）："+pre+" -> "+post)
                 +(rehearsal.lootState() == null ? "" : "\n假设物资状态："+rehearsal.lootState()+(rehearsal.lootOutcome()==null ? "" : " / "+rehearsal.lootOutcome()))
                 +(rehearsal.reason() == null ? "" : "\n模拟原因："+rehearsal.reason())

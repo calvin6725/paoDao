@@ -420,3 +420,13 @@ test('simulated loot never controls devices and uncertain pickup stops rehearsal
  assert.match(route,/session\.haltForRehearsal\(loot\.reason\(\)\)/);
  assert.match(ui,/没有读取或修改任何背包/);
 });
+test('strict simulated search uses saved snapshot and cannot skip loot subflow',()=>{
+ const route=read('java/com/paodao/safeprobe/OfflineRouteRehearsal.java');
+ const plan=read('java/com/paodao/safeprobe/RouteStagePlan.java');
+ const ui=read('java/com/paodao/safeprobe/OfflineRunRehearsalActivity.java');
+ assert.match(route,/currentStage\(\)==RouteStagePlan\.Stage\.SEARCH && loot==null/);
+ assert.match(route,/haltForRehearsal\("LOOT_REQUIRED"\)/);
+ assert.match(ui,/RouteStageDraft\.validate\(stored,route\.archive,route\.actions,strictText\)/);
+ assert.match(ui,/load\(true\)/);
+ assert.doesNotMatch(plan,/android\.|ProbeService|dispatchGesture|startActivity/);
+});
