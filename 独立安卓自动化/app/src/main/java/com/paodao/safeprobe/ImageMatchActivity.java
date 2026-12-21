@@ -43,12 +43,12 @@ public final class ImageMatchActivity extends Activity {
     private final OfflineTemplateBank bank=new OfflineTemplateBank();
     private final RecognitionAudit audit=new RecognitionAudit();
     private Image frame,template;
-    private TextView status, selection, bankStatus, auditStatus;
+    private TextView status, selection, bankStatus, auditStatus,coverageStatus;
     private Spinner expectedScene;
     private DiagnosticPreview preview;
     private RadioGroup selectionMode;
     private RadioButton selectTemplate, selectSearch;
-    private Button chooseFrame,chooseTemplate,run,crop,exportTemplate,clearRegion,addScene,clearScenes,scanScenes,clearAudit;
+    private Button chooseFrame,chooseTemplate,run,crop,exportTemplate,clearRegion,addScene,clearScenes,scanScenes,clearAudit,checkCoverage;
     private EditText left, top, right, bottom, threshold, cropLeft, cropTop, cropRight, cropBottom, sceneName;
     private volatile boolean destroyed;
     @Override protected void onCreate(Bundle state) {
@@ -95,6 +95,9 @@ public final class ImageMatchActivity extends Activity {
         clearScenes=new Button(this); clearScenes.setText("清空场景候选"); root.addView(clearScenes);
         scanScenes=new Button(this); scanScenes.setText("比较当前画面的场景候选"); root.addView(scanScenes);
         bankStatus=new TextView(this); root.addView(bankStatus);
+        checkCoverage=new Button(this); checkCoverage.setText("核对路线出生点模板名称（离线）"); root.addView(checkCoverage);
+        coverageStatus=new TextView(this); coverageStatus.setText("尚未核对本机路线及模板名称。结果仅基于本地草稿，不代表真实出生点或识别准确率。"); root.addView(coverageStatus);
+        checkCoverage.setOnClickListener(v -> checkCoverage());
         TextView auditHelp=new TextView(this); auditHelp.setText("人工标注：每次比较前选出你认为图片属于哪个候选，或不属于任何候选。统计只记录本页内存，依赖人工标注，不代表实机准确率；修改候选会清空统计，修改搜索区域或阈值不会清空，会混合不同设置。"); root.addView(auditHelp);
         expectedScene=new Spinner(this); root.addView(expectedScene);
         auditStatus=new TextView(this); root.addView(auditStatus);
@@ -212,6 +215,7 @@ public final class ImageMatchActivity extends Activity {
         } catch (IllegalArgumentException e) { status.setText(e.getMessage()+"；没有添加。"); }
     }
     private void renderBank() {
+        if (coverageStatus!=null) coverageStatus.setText("模板候选已变化，请重新核对路线名称；不代表真实出生点覆盖。");
         List<String> names=bank.names(); bankStatus.setText("候选（仅内存）："+(names.isEmpty() ? "无" : android.text.TextUtils.join("、",names)));
         List<String> labels=new ArrayList<>(); labels.add("请选择人工标注"); labels.add("人工标注：不属于任何候选");
         for (String name:names) labels.add("人工标注："+name);
@@ -232,6 +236,17 @@ public final class ImageMatchActivity extends Activity {
         String archive=new RouteArchive(values).encode();
         return OfflineRouteCandidates.snapshot(archive,getSharedPreferences("route_library_v1",MODE_PRIVATE).getString("data","ROUTELIB1"));
     }
+    private void checkCoverage() {
+        try {
+            OfflineRouteCoverage.Report r=OfflineRouteCoverage.check(routeCandidatesForDiagnostic(),bank.names());
+            coverageStatus.setText("本机路线出生点文字："+r.uniqueSpawns+" 个；未添加同名模板："+displayLabels(r.missing)
+                    +"；多余模板名："+displayLabels(r.extra)+"；对应多条路线："+displayLabels(r.ambiguous)
+                    +"；超过模板名称40字限制："+displayLabels(r.tooLong)
+                    +(r.exceedsTemplateCapacity ? "；出生点数超过8个模板上限" : "")
+                    +"。只核对加载时文字，不检查图片内容，也不代表实际出生点覆盖或识别准确率。");
+        } catch (RuntimeException e) { coverageStatus.setText("无法核对：当前路线或路线库缺失、损坏或同名快照不一致。未识别图片。"); }
+    }
+    private String displayLabels(List<String> labels) { return labels.isEmpty() ? "无" : android.text.TextUtils.join("、",labels); }
     private void scanScenes() {
         if (frame == null) { status.setText("请先选择画面图。"); return; }
         final List<OfflineSceneScanner.Candidate> candidates;
@@ -315,13 +330,13 @@ public final class ImageMatchActivity extends Activity {
         preview.setEnabled(!value); selectTemplate.setEnabled(!value); selectSearch.setEnabled(!value);
         chooseFrame.setEnabled(!value); chooseTemplate.setEnabled(!value); crop.setEnabled(!value);
         exportTemplate.setEnabled(!value); clearRegion.setEnabled(!value); run.setEnabled(!value);
-        addScene.setEnabled(!value); clearScenes.setEnabled(!value); scanScenes.setEnabled(!value); clearAudit.setEnabled(!value); expectedScene.setEnabled(!value);
+        addScene.setEnabled(!value); clearScenes.setEnabled(!value); scanScenes.setEnabled(!value); clearAudit.setEnabled(!value); checkCoverage.setEnabled(!value); expectedScene.setEnabled(!value);
         for (EditText input : new EditText[]{left,top,right,bottom,threshold,cropLeft,cropTop,cropRight,cropBottom,sceneName}) input.setEnabled(!value);
     }
     private void renderSelection() {
         selection.setText("画面："+size(frame)+"；模板："+size(template));
     }
     private String size(Image image) { return image == null ? "未选择" : image.width+" × "+image.height; }
-    @Override protected void onPause() { preview.cancelSelection(); super.onPause(); }
+    @Override protected void onPause() { preview.cancelSelection(); if (coverageStatus!=null) coverageStatus.setText("页面离开，路线或模板可能变化；请重新核对名称。"); super.onPause(); }
     @Override protected void onDestroy() { destroyed=true; worker.shutdownNow(); frame=null; template=null; bank.clear(); preview.setImage(null,0,0); super.onDestroy(); }
 }

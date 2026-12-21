@@ -486,3 +486,11 @@ test('route library transfer merges manually without overwriting',()=>{
  assert.match(l,/result\.put\(archive,false\)/);
  assert.doesNotMatch(t+l,/dispatchGesture|ProbeService|startService|OfflineSceneScanner/);
 });
+test('offline coverage reports missing labels without claiming visual recognition',()=>{
+ const c=read('java/com/paodao/safeprobe/OfflineRouteCoverage.java');
+ const ui=read('java/com/paodao/safeprobe/ImageMatchActivity.java');
+ assert.match(c,/missing\.removeAll\(names\)/); assert.match(c,/duplicate\.add\(route\.spawn\)/);
+ assert.match(ui,/OfflineRouteCoverage\.check\(routeCandidatesForDiagnostic\(\),bank\.names\(\)\)/);
+ assert.match(ui,/不代表实际出生点覆盖或识别准确率/);
+ assert.doesNotMatch(c,/android\.|ProbeService|dispatchGesture|startActivity/);
+});
