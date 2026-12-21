@@ -389,7 +389,7 @@ test('spawn choice is synthetic, exact and not a real route dispatch',()=>{
  assert.match(chooser,/matches>1/);
  assert.doesNotMatch(chooser,/android\.|ProbeService|dispatchGesture|startActivity|OfflineSceneScanner/);
  assert.match(ui,/假设出生点（仅手填，不是识别结果）/);
- assert.match(ui,/Collections\.singletonList\(new OfflineSpawnSelection\.Entry\(routeSpawn,routeName\)\)/);
+ assert.match(ui,/OfflineSpawnSelection\.select\(candidates,assumedSpawn\.getText\(\)\.toString\(\)\)/);
  assert.match(ui,/rehearsal\.advance\(OfflineRunSession\.Phase\.IDENTIFY,same,observation\(\)\)/);
 });
 test('route stage review is text-only and does not grant execution',()=>{
@@ -448,4 +448,13 @@ test('route library is local manual snapshots, without device execution',()=>{
  assert.match(a,/!Arrays\.equals\(currentBefore,current\(\)\)/);
  assert.match(editor,/!Arrays\.equals\(displayedRoute,readRoute\(\)\)/);
  assert.doesNotMatch(lib+a,/dispatchGesture|ProbeService|startService|OfflineSceneScanner/);
+});
+test('route library candidates are snapshot-only and never auto-switch',()=>{
+ const c=read('java/com/paodao/safeprobe/OfflineRouteCandidates.java');
+ const ui=read('java/com/paodao/safeprobe/OfflineRunRehearsalActivity.java');
+ assert.match(c,/sameName!=null && !sameName\.equals\(currentArchive\)/);
+ assert.match(c,/Collections\.unmodifiableList\(result\)/);
+ assert.match(ui,/未自动切换/);
+ assert.match(ui,/OfflineRouteCandidates\.snapshot\(route\.archive/);
+ assert.doesNotMatch(c,/android\.|ProbeService|dispatchGesture|startActivity|OfflineSceneScanner/);
 });
