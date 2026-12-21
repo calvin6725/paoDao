@@ -1,6 +1,7 @@
 package com.paodao.safeprobe;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.SharedPreferences;
 import android.content.Intent;
 import android.os.Bundle;
@@ -13,10 +14,13 @@ import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
 import java.util.List;
+import java.util.Arrays;
 
 /** One private draft and a version-sensitive local association; no executor. */
 public final class RouteDraftActivity extends Activity {
     private static final String PREFS = "route_draft_v1";
+    private static final String[] ROUTE_KEYS={"name","spawn","steps","action_name","action_snapshot","profile_snapshot"};
+    private String[] displayedRoute;
     private EditText name, spawn, steps;
     private Spinner plans;
     private TextView status;
@@ -30,7 +34,7 @@ public final class RouteDraftActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL); root.setPadding(24, 24, 24, 24);
         TextView notice = new TextView(this);
-        notice.setText("仅保存一份本机路线草稿。绑定动作仅表示文字配置关联，不会识别出生点或执行路线；卸载应用会删除数据。");
+        notice.setText("编辑当前本机路线草稿；可另存至多路线库。绑定动作仅表示文字配置关联，不会识别出生点或执行路线；卸载应用会删除数据。");
         root.addView(notice);
         name = field(root, "路线名称", 80, false);
         spawn = field(root, "出生点描述", 160, false);
@@ -38,9 +42,12 @@ public final class RouteDraftActivity extends Activity {
         name.setText(routePrefs.getString("name", ""));
         spawn.setText(routePrefs.getString("spawn", ""));
         steps.setText(routePrefs.getString("steps", ""));
+        displayedRoute=readRoute();
         TextView label = new TextView(this); label.setText("选择已保存的动作方案："); root.addView(label);
         plans = new Spinner(this); root.addView(plans);
         Button refresh = new Button(this); refresh.setText("刷新方案列表"); root.addView(refresh);
+        Button routes = new Button(this); routes.setText("打开多路线草稿库"); root.addView(routes);
+        Button reloadRoute = new Button(this); reloadRoute.setText("重新载入已保存路线"); root.addView(reloadRoute);
         Button saveOnly = new Button(this); saveOnly.setText("仅保存路线文字（清除旧绑定）"); root.addView(saveOnly);
         Button bind = new Button(this); bind.setText("保存路线并绑定所选方案"); root.addView(bind);
         Button inspect = new Button(this); inspect.setText("检查已保存的草稿绑定"); root.addView(inspect);
@@ -49,6 +56,10 @@ public final class RouteDraftActivity extends Activity {
         Button rehearse = new Button(this); rehearse.setText("模拟已保存的路线绑定（不执行）"); root.addView(rehearse);
         status = new TextView(this); root.addView(status);
         refresh.setOnClickListener(v -> refreshPlans());
+        routes.setOnClickListener(v -> startActivity(new Intent(this, RouteLibraryActivity.class)));
+        reloadRoute.setOnClickListener(v -> new AlertDialog.Builder(this)
+                .setMessage("重新载入会丢弃本页未保存文字，继续吗？")
+                .setNegativeButton("取消",null).setPositiveButton("重新载入",(d,w) -> reloadSavedRoute()).show());
         saveOnly.setOnClickListener(v -> save(false));
         bind.setOnClickListener(v -> save(true));
         inspect.setOnClickListener(v -> inspectSaved());
@@ -74,6 +85,7 @@ public final class RouteDraftActivity extends Activity {
         } catch (IllegalArgumentException e) { plans.setAdapter(null); status.setText("方案数据无效；保留原数据，不能绑定。"); }
     }
     private void save(boolean bind) {
+        if (!Arrays.equals(displayedRoute,readRoute())) { status.setText("已保存路线在别处发生变化，未覆盖；请先重新载入并核对本页文字。"); return; }
         String n = name.getText().toString().trim(), p = spawn.getText().toString().trim(), s = steps.getText().toString().trim();
         if (n.isEmpty() || p.isEmpty() || s.isEmpty()) { status.setText("请填写路线名称、出生点和步骤；没有保存。"); return; }
         try {
@@ -88,6 +100,7 @@ public final class RouteDraftActivity extends Activity {
                 edit.putString("action_name", selected).putString("action_snapshot", content).putString("profile_snapshot", profile);
             } else edit.remove("action_name").remove("action_snapshot").remove("profile_snapshot");
             boolean ok = edit.commit();
+            if (ok) displayedRoute=readRoute();
             status.setText(ok ? (bind ? "已绑定方案快照，仅供人工核对；不可运行。" : "已保存路线文字，并清除旧绑定。") : "保存失败，请重新检查数据。");
         } catch (IllegalArgumentException e) { status.setText("方案数据无效；没有保存。"); }
     }
@@ -114,6 +127,17 @@ public final class RouteDraftActivity extends Activity {
                 default: status.setText("没有有效的方案绑定。");
             }
         } catch (IllegalArgumentException e) { status.setText("方案数据损坏；不能核对，保留原数据。"); }
+    }
+    private String[] readRoute() {
+        String[] result=new String[ROUTE_KEYS.length]; for (int i=0;i<ROUTE_KEYS.length;i++) result[i]=routePrefs.getString(ROUTE_KEYS[i],""); return result;
+    }
+    private void reloadSavedRoute() {
+        String[] saved=readRoute(); name.setText(saved[0]); spawn.setText(saved[1]); steps.setText(saved[2]); displayedRoute=saved;
+        refreshPlans(); status.setText("已重新载入路线文字；请核对绑定、设备和检查点。");
+    }
+    @Override protected void onResume() {
+        super.onResume();
+        if (displayedRoute!=null && !Arrays.equals(displayedRoute,readRoute())) status.setText("已保存路线已变化，本页旧文字未覆盖；请重新载入并核对。");
     }
     private EditText field(LinearLayout root, String hint, int maxLength, boolean multiline) {
         EditText input = new EditText(this); input.setHint(hint);

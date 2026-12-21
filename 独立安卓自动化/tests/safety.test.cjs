@@ -439,3 +439,13 @@ test('strict simulated exit requires explicit sequence and separate result',()=>
  assert.match(route,/\(stages!=null \|\| exit!=null\) && !routeCompletionAccepted/);
  assert.match(ui,/没有实际撤离或读取游戏/);
 });
+test('route library is local manual snapshots, without device execution',()=>{
+ const m=read('AndroidManifest.xml'); const lib=read('java/com/paodao/safeprobe/RouteLibrary.java');
+ const a=read('java/com/paodao/safeprobe/RouteLibraryActivity.java'); const editor=read('java/com/paodao/safeprobe/RouteDraftActivity.java');
+ assert.match(m,/android:name="\.RouteLibraryActivity" android:exported="false"/);
+ assert.match(lib,/MAX_ROUTES=10/);
+ assert.match(a,/getSharedPreferences\("route_library_v1",MODE_PRIVATE\)/);
+ assert.match(a,/!Arrays\.equals\(currentBefore,current\(\)\)/);
+ assert.match(editor,/!Arrays\.equals\(displayedRoute,readRoute\(\)\)/);
+ assert.doesNotMatch(lib+a,/dispatchGesture|ProbeService|startService|OfflineSceneScanner/);
+});
