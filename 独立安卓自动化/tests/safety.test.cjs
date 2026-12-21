@@ -383,3 +383,12 @@ test('synthetic fault suite stays separate from device action and actual observa
  assert.match(ui,/演练用预期标签造数据，不验证实际路线、识别或触控/);
  assert.match(ui,/OfflineFaultSuite\.run\(suiteActions,suiteCheckpoints\)/);
 });
+test('spawn choice is synthetic, exact and not a real route dispatch',()=>{
+ const chooser=read('java/com/paodao/safeprobe/OfflineSpawnSelection.java');
+ const ui=read('java/com/paodao/safeprobe/OfflineRunRehearsalActivity.java');
+ assert.match(chooser,/matches>1/);
+ assert.doesNotMatch(chooser,/android\.|ProbeService|dispatchGesture|startActivity|OfflineSceneScanner/);
+ assert.match(ui,/假设出生点（仅手填，不是识别结果）/);
+ assert.match(ui,/Collections\.singletonList\(new OfflineSpawnSelection\.Entry\(routeSpawn,routeName\)\)/);
+ assert.match(ui,/rehearsal\.advance\(OfflineRunSession\.Phase\.IDENTIFY,same,observation\(\)\)/);
+});

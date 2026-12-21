@@ -11,14 +11,15 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
+import java.util.Collections;
 
 /** Interactive fictional rehearsal; never captures screen, connects to service, or issues actions. */
 public final class OfflineRunRehearsalActivity extends Activity {
     private OfflineRouteRehearsal rehearsal;
     private boolean wasPaused;
-    private String suiteActions,suiteCheckpoints;
+    private String suiteActions,suiteCheckpoints,routeName,routeSpawn;
     private Spinner scenario,outcome;
-    private EditText before,after;
+    private EditText before,after,assumedSpawn;
     private TextView status,detail;
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -27,6 +28,7 @@ public final class OfflineRunRehearsalActivity extends Activity {
         note.setText("完整单局文字演练：以下所有状态、画面、结果均由你假设，不读取手机或游戏，不触摸屏幕，不是急停或执行许可。需要事先保存路线绑定及每步检查点。离开页面会停止本次演练。"); root.addView(note);
         scenario=new Spinner(this); scenario.setAdapter(adapter(new String[]{"假设正常（不是实际检测）","假设用户停止","假设控制丢失","假设死亡或断线","假设库存变化不明","假设动作结果不明","假设时间未知","假设时间不足","假设出现结算"})); root.addView(scenario);
         detail=new TextView(this); root.addView(detail);
+        assumedSpawn=field(root,"假设出生点（仅手填，不是识别结果）",160);
         before=field(root,"假设观察到的动作前画面"); after=field(root,"假设观察到的动作后画面");
         Button advance=button(root,"模拟推进一个准备阶段");
         Button begin=button(root,"模拟检查前画面并显示动作");
@@ -38,7 +40,18 @@ public final class OfflineRunRehearsalActivity extends Activity {
         Button suite=button(root,"运行虚构故障演练（不操作设备）");
         Button reload=button(root,"重新加载已保存路线和检查点");
         status=new TextView(this); root.addView(status);
-        advance.setOnClickListener(v -> { if (ready()) { rehearsal.advance(rehearsal.phase(),true,observation()); render("已处理一次假设准备事件。"); } });
+        advance.setOnClickListener(v -> {
+            if (!ready()) return;
+            if (rehearsal.phase()==OfflineRunSession.Phase.IDENTIFY) {
+                OfflineSpawnSelection.Result selected=OfflineSpawnSelection.select(
+                        Collections.singletonList(new OfflineSpawnSelection.Entry(routeSpawn,routeName)),assumedSpawn.getText().toString());
+                boolean same=selected.state==OfflineSpawnSelection.State.SINGLE_CANDIDATE && routeName.equals(selected.route);
+                rehearsal.advance(OfflineRunSession.Phase.IDENTIFY,same,observation());
+                if (!same) render("假设出生点未唯一匹配已加载路线（"+selected.state+"），本次文字演练不能继续。请核对后重新加载。");
+                else if (rehearsal.phase()==OfflineRunSession.Phase.ROUTE) render("仅按手填出生点选中了已加载的路线草稿，不是实际识别。");
+                else render("假设出生点文字匹配，但安全场景未允许进入路线演练。");
+            } else { rehearsal.advance(rehearsal.phase(),true,observation()); render("已处理一次假设准备事件。"); }
+        });
         begin.setOnClickListener(v -> {
             if (!ready()) return;
             String action=rehearsal.begin(before.getText().toString(),observation());
@@ -63,8 +76,9 @@ public final class OfflineRunRehearsalActivity extends Activity {
         ArrayAdapter<String> a=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,values);
         a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item); return a;
     }
-    private EditText field(LinearLayout root,String hint) {
-        EditText e=new EditText(this); e.setSingleLine(true); e.setHint(hint); e.setFilters(new InputFilter[]{new InputFilter.LengthFilter(64)}); root.addView(e); return e;
+    private EditText field(LinearLayout root,String hint) { return field(root,hint,64); }
+    private EditText field(LinearLayout root,String hint,int max) {
+        EditText e=new EditText(this); e.setSingleLine(true); e.setHint(hint); e.setFilters(new InputFilter[]{new InputFilter.LengthFilter(max)}); root.addView(e); return e;
     }
     private Button button(LinearLayout root,String title) { Button b=new Button(this); b.setText(title); root.addView(b); return b; }
     private SafetyDecision.Observation observation() {
@@ -73,20 +87,22 @@ public final class OfflineRunRehearsalActivity extends Activity {
     }
     private boolean ready() { if (rehearsal!=null) return true; status.setText("未加载有效路线和检查点。"); return false; }
     private void load() {
-        if (rehearsal!=null) rehearsal.stop(); rehearsal=null; suiteActions=null; suiteCheckpoints=null;
+        if (rehearsal!=null) rehearsal.stop(); rehearsal=null; suiteActions=null; suiteCheckpoints=null; routeName=null; routeSpawn=null;
         try {
             SavedRouteContext route=SavedRouteContext.read(this);
             SharedPreferences saved=getSharedPreferences("checkpoint_draft_v1",MODE_PRIVATE);
             String text=saved.getString("text","");
             CheckpointPlan.load(saved.getString("archive",""),route.archive,text,route.actions);
-            rehearsal=new OfflineRouteRehearsal(route.actions,text); suiteActions=route.actions; suiteCheckpoints=text; before.setText(""); after.setText(""); scenario.setSelection(0); outcome.setSelection(0);
+            RouteArchive archive=RouteArchive.decode(route.archive);
+            rehearsal=new OfflineRouteRehearsal(route.actions,text); suiteActions=route.actions; suiteCheckpoints=text;
+            routeName=archive.get(0); routeSpawn=archive.get(1); assumedSpawn.setText(""); before.setText(""); after.setText(""); scenario.setSelection(0); outcome.setSelection(0);
             render("已加载已保存路线和检查点。所有状态均为人工假设。");
         } catch (IllegalArgumentException e) { detail.setText("没有可用演练。"); status.setText("无法加载：请保存并核对路线绑定、设备配置和逐步检查点。"); }
     }
     private void render(String message) {
         if (rehearsal==null) { status.setText(message); return; }
         String pre=rehearsal.expectedBefore(), post=rehearsal.expectedAfter();
-        detail.setText("模拟阶段："+rehearsal.phase()+"；已模拟完成 "+rehearsal.completedSteps()+"/"+rehearsal.size()
+        detail.setText("已加载路线："+routeName+"；草稿出生点："+routeSpawn+"（均非识别）\n模拟阶段："+rehearsal.phase()+"；已模拟完成 "+rehearsal.completedSteps()+"/"+rehearsal.size()
                 +(pre == null ? "\n没有剩余步骤。" : "\n当前预期（非识别）："+pre+" -> "+post)
                 +(rehearsal.reason() == null ? "" : "\n模拟原因："+rehearsal.reason())
                 +(rehearsal.outcome() == null ? "" : "\n假设结果："+rehearsal.outcome()));
