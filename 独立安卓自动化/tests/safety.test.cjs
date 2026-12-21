@@ -24,7 +24,8 @@ test('probe has fixed finite gestures without a scheduled repeat',()=>{
  assert.match(s,/service\.gate\.locked\(\)/);
  assert.match(s,/service\.gate\.busy\(\)/);
  assert.match(s,/activity\.isProbeVisible\(\)/);
- assert.doesNotMatch(s,/postDelayed|scheduleAtFixedRate|willContinue|continueStroke/);
+ assert.doesNotMatch(s,/scheduleAtFixedRate|willContinue|continueStroke/);
+ assert.equal((s.match(/postDelayed\(/g)||[]).length,1);
 });
 test('activity directs the test to its own target',()=>{
  const s=read('java/com/paodao/safeprobe/MainActivity.java');
@@ -68,10 +69,10 @@ test('compiled plan has no device side effects and uses explicit bounded geometr
 test('gesture callback checks current token and locks on interruption',()=>{
  const s=read('java/com/paodao/safeprobe/ProbeService.java');
  const gate=read('java/com/paodao/safeprobe/DispatchGate.java');
- assert.match(s,/service\.gate\.finish\(token\)/);
+ assert.match(s,/service\.gate\.finish\(token,SystemClock\.uptimeMillis\(\)\)/);
  assert.match(s,/onInterrupt\(\) \{ gate\.lock\(\); \}/);
- assert.match(gate,/active != token/);
- assert.match(gate,/locked \|\| active != null/);
+ assert.match(gate,/active\s*!=\s*token/);
+ assert.match(gate,/locked\s*\|\|\s*active\s*!=\s*null/);
 });
 test('touch ledger is fed only by view events; lifecycle does not fabricate release',()=>{
  const a=read('java/com/paodao/safeprobe/MainActivity.java');
@@ -141,4 +142,235 @@ test('recording remains app-surface only, never injects actions and rejects mult
  assert.match(a,/if \(recording\) \{ report\("请先结束录制/);
  assert.doesNotMatch(r,/dispatchGesture|ProbeService|startService|INTERNET/);
  assert.match(r,/lines\.size\(\) >= 100/);
+});
+test('route binding checks saved snapshot and does not enable gestures',()=>{
+ const ui=read('java/com/paodao/safeprobe/RouteDraftActivity.java');
+ const core=read('java/com/paodao/safeprobe/RouteBinding.java');
+ assert.match(ui,/putString\("action_snapshot", content\)/);
+ assert.match(ui,/remove\("action_name"\)\.remove\("action_snapshot"\)/);
+ assert.match(core,/!snapshot\.equals\(current\)/);
+ assert.doesNotMatch(ui+core,/dispatchGesture|ProbeService|startService/);
+});
+test('route preflight is tied to manually entered profile and cannot dispatch',()=>{
+ const r=read('java/com/paodao/safeprobe/RouteDraftActivity.java');
+ const p=read('java/com/paodao/safeprobe/RoutePreflight.java');
+ const m=read('AndroidManifest.xml');
+ assert.match(m,/android:name="\.DeviceProfileActivity" android:exported="false"/);
+ assert.match(r,/putString\("profile_snapshot", profile\)/);
+ assert.match(r,/remove\("profile_snapshot"\)/);
+ assert.match(p,/!boundProfile\.equals\(currentProfile\)/);
+ assert.doesNotMatch(r+p,/dispatchGesture|ProbeService|startService/);
+});
+test('offline matcher rejects stale or ambiguous frames without screen or gesture API',()=>{
+ const s=read('java/com/paodao/safeprobe/TemplateMatcher.java');
+ assert.match(s,/Status\.STALE/); assert.match(s,/Status\.AMBIGUOUS/);
+ assert.match(s,/Status\.TOO_EXPENSIVE/);
+ assert.doesNotMatch(s,/dispatchGesture|MediaProjection|ProbeService|startService|INTERNET/);
+});
+test('scene decisions stay isolated from Android actions and fail closed on conflicts',()=>{
+ const s=read('java/com/paodao/safeprobe/SceneDecision.java');
+ assert.match(s,/State\.CONFLICT/); assert.match(s,/State\.INVALID_EVIDENCE/);
+ assert.doesNotMatch(s,/dispatchGesture|MediaProjection|ProbeService|startService|android\./);
+});
+test('offline scan composes matching without capture or gesture execution',()=>{
+ const s=read('java/com/paodao/safeprobe/OfflineSceneScanner.java');
+ assert.match(s,/TemplateMatcher\.find/); assert.match(s,/SceneDecision\.decide/);
+ assert.match(s,/MAX_TOTAL_WORK/); assert.match(s,/end-capturedAt > maxAgeMs/);
+ assert.doesNotMatch(s,/dispatchGesture|MediaProjection|ProbeService|startService|android\./);
+});
+test('manual image diagnostics stays isolated from capture and gestures',()=>{
+ const s=read('java/com/paodao/safeprobe/ImageMatchActivity.java');
+ const m=read('AndroidManifest.xml');
+ assert.match(m,/android:name="\.ImageMatchActivity" android:exported="false"/);
+ assert.match(s,/ACTION_OPEN_DOCUMENT/); assert.match(s,/MAX_BYTES/); assert.match(s,/MAX_PIXELS/);
+ assert.match(s,/TemplateMatcher\.find/); assert.match(s,/worker\.execute/);
+ assert.doesNotMatch(s,/dispatchGesture|MediaProjection|ProbeService|startService|takePersistableUriPermission/);
+});
+test('image diagnostics applies validated ROI and conservative ambiguity margin',()=>{
+ const s=read('java/com/paodao/safeprobe/ImageMatchActivity.java');
+ const c=read('java/com/paodao/safeprobe/DiagnosticMatchConfig.java');
+ assert.match(s,/DiagnosticMatchConfig\.parse/); assert.match(s,/config\.left,config\.top,config\.right,config\.bottom/);
+ assert.match(s,/DiagnosticMatchConfig\.MARGIN/); assert.match(c,/p < 90 \|\| p > 100/);
+ assert.doesNotMatch(s+c,/dispatchGesture|MediaProjection|ProbeService|startService/);
+});
+test('template crop is local, bounded and does not dispatch actions',()=>{
+ const s=read('java/com/paodao/safeprobe/ImageMatchActivity.java');
+ const c=read('java/com/paodao/safeprobe/ImageCrop.java');
+ assert.match(s,/ImageCrop\.crop/); assert.match(c,/MAX_CROP_PIXELS=200_000/);
+ assert.match(s,/保留原模板/); assert.doesNotMatch(s+c,/dispatchGesture|MediaProjection|ProbeService|startService/);
+});
+test('diagnostic preview only displays manually selected image and noninteractive markers',()=>{
+ const s=read('java/com/paodao/safeprobe/DiagnosticPreview.java');
+ const a=read('java/com/paodao/safeprobe/ImageMatchActivity.java');
+ assert.match(s,/PreviewFit\.calculate/); assert.match(a,/preview\.mark\(result\.x/);
+ assert.match(a,/preview\.clearMarker\(\)/); assert.doesNotMatch(s,/dispatchGesture|MediaProjection|ProbeService|startService/);
+});
+
+test('preview selection only fills local template bounds and handles cancellation',()=>{
+ const p=read('java/com/paodao/safeprobe/DiagnosticPreview.java');
+ const a=read('java/com/paodao/safeprobe/ImageMatchActivity.java');
+ assert.match(p,/ACTION_CANCEL/); assert.match(p,/ACTION_POINTER_DOWN/);
+ assert.match(a,/cropLeft\.setText/); assert.match(a,/preview\.cancelSelection/);
+ assert.doesNotMatch(p+a,/dispatchGesture|MediaProjection|ProbeService|startService/);
+});
+test('template export requires confirmation and user-selected destination',()=>{
+ const s=read('java/com/paodao/safeprobe/ImageMatchActivity.java');
+ assert.match(s,/new AlertDialog\.Builder/); assert.match(s,/Intent\.ACTION_CREATE_DOCUMENT/);
+ assert.match(s,/Bitmap\.CompressFormat\.PNG/); assert.match(s,/所选文件可能为空或不完整/);
+ assert.doesNotMatch(s,/dispatchGesture|MediaProjection|ProbeService|startService|takePersistableUriPermission/);
+});
+test('checkpoint simulation is text only and stops on uncertain results',()=>{
+ const core=read('java/com/paodao/safeprobe/CheckpointSimulation.java');
+ const ui=read('java/com/paodao/safeprobe/CheckpointSimulationActivity.java');
+ const manifest=read('AndroidManifest.xml');
+ assert.match(manifest,/android:name="\.CheckpointSimulationActivity" android:exported="false"/);
+ assert.match(core,/BEFORE_STATE_UNCERTAIN/); assert.match(core,/coordinator\.complete\(request,matched\)/);
+ assert.match(ui,/onPause\(\)/); assert.doesNotMatch(core+ui,/dispatchGesture|MediaProjection|ProbeService|startService/);
+});
+test('bound route rehearsal validates snapshots before loading and never dispatches',()=>{
+ const core=read('java/com/paodao/safeprobe/BoundRouteRehearsal.java');
+ const ui=read('java/com/paodao/safeprobe/CheckpointSimulationActivity.java');
+ const route=read('java/com/paodao/safeprobe/RouteDraftActivity.java');
+ assert.match(core,/RouteBinding\.check/); assert.match(core,/RoutePreflight\.check/);
+ assert.match(core,/new CheckpointSimulation\(actionSnapshot\)/); assert.match(ui,/SavedRouteContext\.read/);
+ assert.match(route,/putExtra\("bound_route",true\)/);
+ assert.doesNotMatch(core+ui,/dispatchGesture|MediaProjection|ProbeService|startService/);
+});
+test('route backup uses user-selected files and confirms overwrite',()=>{
+ const s=read('java/com/paodao/safeprobe/RouteTransferActivity.java');
+ const m=read('AndroidManifest.xml');
+ assert.match(m,/android:name="\.RouteTransferActivity" android:exported="false"/);
+ assert.match(s,/ACTION_CREATE_DOCUMENT/); assert.match(s,/ACTION_OPEN_DOCUMENT/);
+ assert.match(s,/Arrays\.equals\(before,current\(\)\)/); assert.match(s,/new AlertDialog\.Builder/);
+ assert.doesNotMatch(s,/dispatchGesture|MediaProjection|ProbeService|startService|takePersistableUriPermission/);
+});
+test('preview can select search region and freezes controls during file operations',()=>{
+ const a=read('java/com/paodao/safeprobe/ImageMatchActivity.java');
+ assert.match(a,/selectSearch\.getId\(\)/); assert.match(a,/left\.setText\(Integer\.toString\(rect\.left\)\)/);
+ assert.match(a,/清除搜索区域（改为全图）/); assert.match(a,/input\.setEnabled\(!value\)/);
+ assert.doesNotMatch(a,/dispatchGesture|MediaProjection|ProbeService|startService/);
+});
+test('multiple scene diagnostics uses bounded in-memory templates without screen control',()=>{
+ const a=read('java/com/paodao/safeprobe/ImageMatchActivity.java');
+ const b=read('java/com/paodao/safeprobe/OfflineTemplateBank.java');
+ assert.match(b,/MAX_ENTRIES=8/); assert.match(b,/pixels\.clone\(\)/);
+ assert.match(a,/OfflineSceneScanner\.scan/); assert.match(a,/bank\.clear\(\)/);
+ assert.doesNotMatch(a+b,/dispatchGesture|MediaProjection|ProbeService|startService/);
+});
+test('multi-scene statistics rely on user labels and do not control screen',()=>{
+ const a=read('java/com/paodao/safeprobe/ImageMatchActivity.java');
+ const c=read('java/com/paodao/safeprobe/RecognitionAudit.java');
+ assert.match(a,/audit\.record\(expectedCandidates,expected,result\.state,result\.scene\)/);
+ assert.match(c,/MAX_RECORDS=100/); assert.match(c,/FALSE_POSITIVE/); assert.match(c,/INCONCLUSIVE/);
+ assert.doesNotMatch(a+c,/dispatchGesture|MediaProjection|ProbeService|startService/);
+});
+
+test('saved checkpoints are route-bound text only and never dispatch',()=>{
+ const plan=read('java/com/paodao/safeprobe/CheckpointPlan.java');
+ const editor=read('java/com/paodao/safeprobe/CheckpointEditorActivity.java');
+ const ui=read('java/com/paodao/safeprobe/CheckpointSimulationActivity.java');
+ assert.match(plan,/!storedRoute\.equals\(currentRoute\)/);
+ assert.match(editor,/SavedRouteContext\.read/); assert.match(ui,/CheckpointPlan\.load/);
+ assert.doesNotMatch(plan+editor+ui,/dispatchGesture|MediaProjection|ProbeService|startService/);
+});
+test('offline safety decision retains stop priorities without device APIs',()=>{
+ const s=read('java/com/paodao/safeprobe/SafetyDecision.java');
+ assert.ok(s.indexOf('Reason.USER_STOP') < s.indexOf('Reason.INCOMPLETE_OBSERVATION'));
+ assert.ok(s.indexOf('Reason.INVENTORY_UNCERTAIN') < s.indexOf('Reason.SETTLEMENT_VISIBLE'));
+ assert.match(s,/REQUEST_EARLY_EXTRACT/); assert.doesNotMatch(s,/dispatchGesture|MediaProjection|ProbeService|startService|android\./);
+});
+test('offline session links priority decisions without device or scheduling APIs',()=>{
+ const s=read('java/com/paodao/safeprobe/OfflineRunSession.java');
+ assert.match(s,/SafetyDecision\.choose/); assert.match(s,/EARLY_EXIT_REVIEW/); assert.match(s,/used\.contains\(e\.id\)/);
+ assert.doesNotMatch(s,/dispatchGesture|MediaProjection|ProbeService|startService|android\.|postDelayed|scheduleAtFixedRate/);
+});
+test('offline route rehearsal composes checkpoints and safety without executing',()=>{
+ const s=read('java/com/paodao/safeprobe/OfflineRouteRehearsal.java');
+ assert.match(s,/CheckpointPlan\.parse/); assert.match(s,/new OfflineRunSession/);
+ assert.match(s,/session\.step/); assert.match(s,/steps\.finish/);
+ assert.doesNotMatch(s,/dispatchGesture|MediaProjection|ProbeService|startService|android\./);
+});
+test('interactive run rehearsal uses only explicitly synthetic scenarios',()=>{
+ const ui=read('java/com/paodao/safeprobe/OfflineRunRehearsalActivity.java');
+ const s=read('java/com/paodao/safeprobe/SimulationScenario.java');
+ const m=read('AndroidManifest.xml');
+ assert.match(m,/android:name="\.OfflineRunRehearsalActivity" android:exported="false"/);
+ assert.match(ui,/SimulationScenario\.create/); assert.match(ui,/CheckpointPlan\.load/); assert.match(ui,/onPause\(\)/);
+ assert.doesNotMatch(ui+s,/dispatchGesture|MediaProjection|ProbeService|startService/);
+});
+test('action diagrams only draw illustrative draft steps without device interaction',()=>{
+ const u=read('java/com/paodao/safeprobe/SimulationActivity.java');
+ const d=read('java/com/paodao/safeprobe/ActionDiagram.java');
+ const v=read('java/com/paodao/safeprobe/ActionDiagramView.java');
+ assert.match(u,/ActionDiagram\.from/); assert.match(u,/不代表游戏实际画面或触控坐标/);
+ assert.doesNotMatch(u+d+v,/dispatchGesture|MediaProjection|ProbeService|startService|onTouchEvent/);
+});
+test('touch trace is bounded, local and does not claim cancellation is release',()=>{
+ const t=read('java/com/paodao/safeprobe/TouchTrace.java');
+ const m=read('java/com/paodao/safeprobe/MainActivity.java');
+ assert.match(t,/MAX_ENTRIES=32/); assert.match(m,/CANCEL不是UP/); assert.match(m,/PAGE_PAUSE/);
+ assert.doesNotMatch(t,/dispatchGesture|MediaProjection|ProbeService|startService|android\./);
+});
+test('touch trace records local dispatch and locks without claiming in-flight cancellation',()=>{
+ const t=read('java/com/paodao/safeprobe/TouchTrace.java');
+ const a=read('java/com/paodao/safeprobe/MainActivity.java');
+ assert.match(t,/LOCK_REQUESTED/); assert.match(a,/CALLBACK_COMPLETED/);
+ assert.match(a,/ProbeService\.isLocked\(\)/); assert.match(a,/被忽略回调不会继续派发/);
+ assert.ok(a.indexOf('root.addView(target,') < a.indexOf('root.addView(traceStatus)'));
+});
+test('test target precedes changing status and remains adjacent to manual test controls',()=>{
+ const s=read('java/com/paodao/safeprobe/MainActivity.java');
+ assert.ok(s.indexOf('root.addView(target,') < s.indexOf('root.addView(lock)'));
+ assert.ok(s.indexOf('root.addView(target,') < s.indexOf('root.addView(status)'));
+ assert.ok(s.indexOf('root.addView(target,') < s.indexOf('root.addView(recordStatus)'));
+ assert.match(s,/保持整个测试区可见/);
+});
+
+test('late callbacks are logged without consuming the active observation or unlocking',()=>{
+ const s=read('java/com/paodao/safeprobe/ProbeService.java');
+ const a=read('java/com/paodao/safeprobe/MainActivity.java');
+ assert.match(s,/boolean acceptedByGate=service\.gate\.finish\(token,SystemClock\.uptimeMillis\(\)\)/);
+ assert.match(s,/if \(acceptedByGate && !completed\) service\.gate\.lock\(\)/);
+ assert.match(a,/CALLBACK_IGNORED_COMPLETED/);
+ assert.ok(a.indexOf('if (!acceptedByGate)') < a.indexOf('TouchObservation snapshot = pendingObservation'));
+});
+test('touch observation validates pointer sets instead of treating stray move as normal',()=>{
+ const l=read('java/com/paodao/safeprobe/TouchLedger.java');
+ const m=read('java/com/paodao/safeprobe/MainActivity.java');
+ assert.match(l,/!active\.equals\(reported\)/); assert.match(l,/primary!=\(active\.size\(\)==1\)/);
+ assert.match(m,/pointerIds\[i\]=event\.getPointerId\(i\)/); assert.match(m,/TouchTrace\.Kind\.INVALID_EVENT/);
+});
+test('recording validates pointer sequence before processing gesture events',()=>{
+ const s=read('java/com/paodao/safeprobe/MainActivity.java');
+ const r=read('java/com/paodao/safeprobe/GestureRecorder.java');
+ assert.ok(s.indexOf('ledger.down(actionId,pointerIds') < s.indexOf('recorder.start('));
+ assert.match(s,/recorder\.rejectEvent\(type==MotionEvent\.ACTION_UP/);
+ assert.match(r,/rejectEvent\(boolean finalEvent\)/);
+});
+test('touch trace summarizes only consecutive ordered move events',()=>{
+ const t=read('java/com/paodao/safeprobe/TouchTrace.java');
+ const a=read('java/com/paodao/safeprobe/MainActivity.java');
+ assert.match(t,/kind==Kind\.MOVE && valid/); assert.match(t,/last\.activeCount==activeCount/);
+ assert.match(t,/removed\.count/); assert.match(a,/连续MOVE会合并/);
+});
+test('trace export requires user confirmation, selected destination and local snapshot',()=>{
+ const a=read('java/com/paodao/safeprobe/MainActivity.java');
+ const r=read('java/com/paodao/safeprobe/TouchTraceReport.java');
+ assert.match(a,/confirmTraceExport/); assert.match(a,/ACTION_CREATE_DOCUMENT/);
+ assert.match(a,/TouchTraceReport\.create\(trace,ledger/); assert.match(a,/目标文件可能为空或不完整/);
+ assert.match(r,/Events after snapshot are not included/); assert.doesNotMatch(r,/getX\(|getY\(|dispatchGesture|android\./);
+});
+test('recorder checks historical motion and rejects non-straight paths',()=>{
+ const a=read('java/com/paodao/safeprobe/MainActivity.java');
+ const r=read('java/com/paodao/safeprobe/GestureRecorder.java');
+ assert.match(a,/event\.getHistorySize\(\)/); assert.match(a,/event\.getHistoricalEventTime\(h\)/);
+ assert.match(r,/approximatelyStraight/); assert.match(r,/MAX_SAMPLES=256/); assert.match(r,/time < lastTime/);
+});
+
+test('single test gesture watchdog only locks and cannot reschedule gestures',()=>{
+ const s=read('java/com/paodao/safeprobe/ProbeService.java');
+ const g=read('java/com/paodao/safeprobe/DispatchGate.java');
+ assert.match(s,/CALLBACK_TIMEOUT_MS=3000/); assert.match(s,/service\.gate\.timeout\(token\)/);
+ assert.match(g,/now>=deadline/); assert.match(g,/if \(locked \|\| token==null \|\| active!=token\) return false/);
+ assert.doesNotMatch(s,/scheduleAtFixedRate|continueStroke/);
 });

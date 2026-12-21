@@ -1,21 +1,28 @@
 package com.paodao.safeprobe;
 
-/** Main-thread-only single-flight guard. It does not cancel Android gestures. */
+/** Main-thread-only, single-flight guard with monotonic deadline; never cancels Android gestures. */
 public final class DispatchGate {
     private Object active;
     private boolean locked;
-
-    public Object begin() {
+    private long start,deadline,lastTime=-1;
+    public Object begin(long now,long timeoutMs) {
         if (locked || active != null) return null;
-        active = new Object();
-        return active;
+        if (now<0 || now<lastTime || timeoutMs<1 || timeoutMs>30000 || now>Long.MAX_VALUE-timeoutMs) { lock(); return null; }
+        lastTime=now; start=now; deadline=now+timeoutMs;
+        active=new Object(); return active;
     }
-    public boolean finish(Object token) {
-        if (locked || token == null || active != token) return false;
-        active = null;
-        return true;
+    /** Only the current token can finish; expired or nonmonotonic clocks lock the gate. */
+    public boolean finish(Object token,long now) {
+        if (locked || token==null || active!=token) return false;
+        if (now<start || now>=deadline) { lock(); return false; }
+        lastTime=now; active=null; return true;
     }
-    public void lock() { locked = true; active = null; }
-    public boolean busy() { return active != null; }
+    /** Timer can only lock the same still-active token; an early timeout also fails closed. */
+    public boolean timeout(Object token) {
+        if (locked || token==null || active!=token) return false;
+        lock(); return true;
+    }
+    public void lock() { locked=true; active=null; }
+    public boolean busy() { return active!=null; }
     public boolean locked() { return locked; }
 }
