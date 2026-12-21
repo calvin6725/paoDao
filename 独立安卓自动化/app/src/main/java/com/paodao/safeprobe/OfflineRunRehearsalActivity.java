@@ -19,7 +19,7 @@ public final class OfflineRunRehearsalActivity extends Activity {
     private OfflineRouteRehearsal rehearsal;
     private boolean wasPaused;
     private String suiteActions,suiteCheckpoints,routeName,routeSpawn,loadedArchive;
-    private Spinner scenario,outcome;
+    private Spinner scenario,outcome,lootEvent;
     private EditText before,after,assumedSpawn,stages;
     private TextView stageActions;
     private TextView status,detail;
@@ -34,6 +34,10 @@ public final class OfflineRunRehearsalActivity extends Activity {
         before=field(root,"假设观察到的动作前画面"); after=field(root,"假设观察到的动作后画面");
         Button advance=button(root,"模拟推进一个准备阶段");
         Button begin=button(root,"模拟检查前画面并显示动作");
+        TextView lootHelp=new TextView(this);
+        lootHelp.setText("可选的单点物资模拟：先显示当前动作，再依次手选搜索事件。结果都是假设；一旦开始，此模拟点必须结束后才能完成该步，不会自动识别或拾取。"); root.addView(lootHelp);
+        lootEvent=new Spinner(this); lootEvent.setAdapter(adapter(new String[]{"假设开始搜索","假设搜索完成：空","假设搜索完成：发现物资","假设无法到达","假设放弃拾取（未变更）","假设开始拾取（可能变更）","假设拾取后已人工核对","假设搜索结果不明","假设拾取结果不明"})); root.addView(lootEvent);
+        Button simulateLoot=button(root,"输入一个假设物资事件");
         Button finish=button(root,"模拟检查后画面并完成一步");
         Button routeDone=button(root,"模拟已确认出口，进入结果核验");
         outcome=new Spinner(this); outcome.setAdapter(adapter(new String[]{"假设撤离","假设失败","假设人工停止","假设未知"})); root.addView(outcome);
@@ -66,6 +70,13 @@ public final class OfflineRunRehearsalActivity extends Activity {
             if (!ready()) return;
             String action=rehearsal.begin(before.getText().toString(),observation());
             after.setText(""); render(action == null ? "没有显示动作。" : "仅模拟显示："+action+"；未执行。");
+        });
+        simulateLoot.setOnClickListener(v -> {
+            if (!ready()) return;
+            int index=lootEvent.getSelectedItemPosition();
+            OfflineLootRehearsal.Event[] events=OfflineLootRehearsal.Event.values();
+            rehearsal.lootEvent(index>=0 && index<events.length ? events[index] : null,observation());
+            render("已处理假设物资事件；没有读取或修改任何背包。");
         });
         finish.setOnClickListener(v -> { if (ready()) { boolean ok=rehearsal.finish(after.getText().toString(),observation()); if (ok) { before.setText(""); after.setText(""); } render(ok ? "仅模拟确认了该步。" : "模拟步骤未通过。"); } });
         routeDone.setOnClickListener(v -> { if (ready()) { rehearsal.finishRoute(true,observation()); render("已处理假设出口核验；没有实际撤离。"); } });
@@ -164,7 +175,7 @@ public final class OfflineRunRehearsalActivity extends Activity {
             CheckpointPlan.load(saved.getString("archive",""),route.archive,text,route.actions);
             RouteArchive archive=RouteArchive.decode(route.archive);
             rehearsal=new OfflineRouteRehearsal(route.actions,text); suiteActions=route.actions; suiteCheckpoints=text;
-            loadedArchive=route.archive; routeName=archive.get(0); routeSpawn=archive.get(1); assumedSpawn.setText(""); before.setText(""); after.setText(""); scenario.setSelection(0); outcome.setSelection(0);
+            loadedArchive=route.archive; routeName=archive.get(0); routeSpawn=archive.get(1); assumedSpawn.setText(""); before.setText(""); after.setText(""); scenario.setSelection(0); outcome.setSelection(0); lootEvent.setSelection(0);
             CompiledPlan plan=CompiledPlan.compile(route.actions); StringBuilder actionList=new StringBuilder("已加载的动作（仅文字）：");
             for (int i=0;i<plan.size();i++) actionList.append("\n").append(i+1).append(". ").append(plan.action(i).source);
             stageActions.setText(actionList.toString());
@@ -176,6 +187,7 @@ public final class OfflineRunRehearsalActivity extends Activity {
         String pre=rehearsal.expectedBefore(), post=rehearsal.expectedAfter();
         detail.setText("已加载路线："+routeName+"；草稿出生点："+routeSpawn+"（均非识别）\n模拟阶段："+rehearsal.phase()+"；已模拟完成 "+rehearsal.completedSteps()+"/"+rehearsal.size()
                 +(pre == null ? "\n没有剩余步骤。" : "\n当前预期（非识别）："+pre+" -> "+post)
+                +(rehearsal.lootState() == null ? "" : "\n假设物资状态："+rehearsal.lootState()+(rehearsal.lootOutcome()==null ? "" : " / "+rehearsal.lootOutcome()))
                 +(rehearsal.reason() == null ? "" : "\n模拟原因："+rehearsal.reason())
                 +(rehearsal.outcome() == null ? "" : "\n假设结果："+rehearsal.outcome()));
         status.setText(message+" 所有结果均为假设，不代表设备状态。");

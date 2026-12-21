@@ -410,3 +410,13 @@ test('stage draft is route-snapshot bound and explicitly saved locally',()=>{
  assert.match(ui,/保留原数据但不载入/);
  assert.doesNotMatch(draft,/android\.|ProbeService|dispatchGesture|startActivity/);
 });
+test('simulated loot never controls devices and uncertain pickup stops rehearsal',()=>{
+ const loot=read('java/com/paodao/safeprobe/OfflineLootRehearsal.java');
+ const route=read('java/com/paodao/safeprobe/OfflineRouteRehearsal.java');
+ const ui=read('java/com/paodao/safeprobe/OfflineRunRehearsalActivity.java');
+ assert.doesNotMatch(loot,/android\.|ProbeService|dispatchGesture|startActivity|OfflineSceneScanner/);
+ assert.match(loot,/fail\("LOOT_INVENTORY_UNCERTAIN"\)/);
+ assert.match(route,/loot\.state\(\)!=OfflineLootRehearsal\.State\.DONE/);
+ assert.match(route,/session\.haltForRehearsal\(loot\.reason\(\)\)/);
+ assert.match(ui,/没有读取或修改任何背包/);
+});

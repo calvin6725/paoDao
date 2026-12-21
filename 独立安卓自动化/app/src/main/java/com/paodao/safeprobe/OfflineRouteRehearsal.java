@@ -8,6 +8,7 @@ public final class OfflineRouteRehearsal {
     private final CheckpointSimulation steps;
     private final OfflineRunSession session=new OfflineRunSession();
     private String activeId;
+    private OfflineLootRehearsal loot;
     public OfflineRouteRehearsal(String actions,String checkpointText) {
         checkpoints=CheckpointPlan.parse(checkpointText,actions);
         steps=new CheckpointSimulation(actions);
@@ -15,6 +16,8 @@ public final class OfflineRouteRehearsal {
     public OfflineRunSession.Phase phase() { return session.phase(); }
     public String reason() { return session.reason(); }
     public OfflineRunSession.Outcome outcome() { return session.outcome(); }
+    public OfflineLootRehearsal.State lootState() { return loot==null ? null : loot.state(); }
+    public OfflineLootRehearsal.Outcome lootOutcome() { return loot==null ? null : loot.outcome(); }
     public int completedSteps() { return steps.position(); }
     public int size() { return checkpoints.size(); }
     public String expectedBefore() { return steps.position()<checkpoints.size() ? checkpoints.before(steps.position()) : null; }
@@ -42,16 +45,33 @@ public final class OfflineRouteRehearsal {
         if (text==null) { stop(); return null; }
         activeId=id; return text;
     }
+    /** Optional simulated loot point within an active step. Missing/uncertain inputs never authorize a real action. */
+    public void lootEvent(OfflineLootRehearsal.Event input,SafetyDecision.Observation observation) {
+        if (terminal()) return;
+        SafetyDecision.Result safety=SafetyDecision.choose(observation);
+        if (safety.next!=SafetyDecision.Next.CONTINUE_REVIEW) {
+            String why=safety.next==SafetyDecision.Next.REQUEST_EARLY_EXTRACT ? "EARLY_EXIT_NOT_READY" :
+                    safety.next==SafetyDecision.Next.VERIFY_RESULT ? "UNEXPECTED_SETTLEMENT" : safety.reason.name();
+            session.haltForRehearsal(why); syncStop(); return;
+        }
+        if (session.phase()!=OfflineRunSession.Phase.ROUTE || activeId==null) {
+            session.haltForRehearsal("LOOT_WITHOUT_ACTIVE_STEP"); syncStop(); return;
+        }
+        if (loot==null) loot=new OfflineLootRehearsal();
+        loot.event(input);
+        if (loot.state()==OfflineLootRehearsal.State.STOPPED) { session.haltForRehearsal(loot.reason()); syncStop(); }
+    }
     /** Even successful output is a fictional rehearsal, not a physical observation. */
     public boolean finish(String simulatedAfter,SafetyDecision.Observation observation) {
         if (terminal()) return false;
         if (activeId==null) { stop(); return false; }
+        if (loot!=null && loot.state()!=OfflineLootRehearsal.State.DONE) { session.haltForRehearsal("LOOT_INCOMPLETE"); syncStop(); return false; }
         boolean matched=checkpoints.after(steps.position()).equals(simulatedAfter);
         session.step(event(OfflineRunSession.EventType.SEGMENT_RESULT,null,activeId,matched,null),observation);
         activeId=null;
         if (session.phase()!=OfflineRunSession.Phase.ROUTE || session.segmentActive()) { syncStop(); return false; }
         if (!steps.finish(simulatedAfter)) { stop(); return false; }
-        return true;
+        loot=null; return true;
     }
     /** Route completion only transitions to simulated result verification, never claims extraction. */
     public void finishRoute(boolean exitSimulatedVerified,SafetyDecision.Observation observation) {
