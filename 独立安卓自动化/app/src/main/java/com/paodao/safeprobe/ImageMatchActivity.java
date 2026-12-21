@@ -1,0 +1,305 @@
+package com.paodao.safeprobe;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.SystemClock;
+import android.widget.Button;
+import android.widget.ArrayAdapter;
+import android.widget.Spinner;
+import android.widget.EditText;
+import android.text.InputFilter;
+import android.text.InputType;
+import android.widget.LinearLayout;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.List;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/** Manual, disposable file diagnostics. No capture, persistence, or gesture dispatch. */
+public final class ImageMatchActivity extends Activity {
+    private static final int FRAME=11, TEMPLATE=12, EXPORT_TEMPLATE=13, MAX_BYTES=8*1024*1024, MAX_PIXELS=2_000_000;
+    private static final class Image {
+        final int[] pixels; final int width,height;
+        Image(int[] pixels,int width,int height) { this.pixels=pixels; this.width=width; this.height=height; }
+    }
+    private final ExecutorService worker=Executors.newSingleThreadExecutor();
+    private final OfflineTemplateBank bank=new OfflineTemplateBank();
+    private final RecognitionAudit audit=new RecognitionAudit();
+    private Image frame,template;
+    private TextView status, selection, bankStatus, auditStatus;
+    private Spinner expectedScene;
+    private DiagnosticPreview preview;
+    private RadioGroup selectionMode;
+    private RadioButton selectTemplate, selectSearch;
+    private Button chooseFrame,chooseTemplate,run,crop,exportTemplate,clearRegion,addScene,clearScenes,scanScenes,clearAudit;
+    private EditText left, top, right, bottom, threshold, cropLeft, cropTop, cropRight, cropBottom, sceneName;
+    private volatile boolean destroyed;
+    @Override protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        LinearLayout root=new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setPadding(24,24,24,24);
+        TextView help=new TextView(this);
+        help.setText("离线图片诊断：手动选择一张画面图和一张模板图。仅比较静态图片，不截图、不自动保存图片、不触发动作。请选择可信本地文件，系统文件提供方可能使用网络。图片需不透明；关闭或旋转页面后需重新选择。结果坐标是图片像素，不是设备触控坐标。按文件像素方向读取，不自动旋转；可调阈值仅供实验，不能证明游戏识别可靠。"); root.addView(help);
+        chooseFrame=new Button(this); chooseFrame.setText("选择画面图"); root.addView(chooseFrame);
+        chooseTemplate=new Button(this); chooseTemplate.setText("选择模板图"); root.addView(chooseTemplate);
+        TextView previewHelp=new TextView(this); previewHelp.setText("选择选区用途后在画面中拖动；红框为选择、裁剪或匹配区域，不是设备触控位置。"); root.addView(previewHelp);
+        selectionMode=new RadioGroup(this); selectionMode.setOrientation(RadioGroup.HORIZONTAL);
+        selectTemplate=new RadioButton(this); selectTemplate.setText("选择模板"); selectTemplate.setId(android.view.View.generateViewId());
+        selectSearch=new RadioButton(this); selectSearch.setText("选择搜索区域"); selectSearch.setId(android.view.View.generateViewId());
+        selectionMode.addView(selectTemplate); selectionMode.addView(selectSearch); selectionMode.check(selectTemplate.getId()); root.addView(selectionMode);
+        preview=new DiagnosticPreview(this);
+        root.addView(preview,new LinearLayout.LayoutParams(-1,(int)(220*getResources().getDisplayMetrics().density)));
+        TextView cropHelp=new TextView(this); cropHelp.setText("也可从已选画面裁剪模板：填写图片像素边界，右、下不包含。裁剪会替换当前模板，仅保存在本页内存。最大20万像素。"); root.addView(cropHelp);
+        cropLeft=numberField(root,"模板左边界"); cropTop=numberField(root,"模板上边界");
+        cropRight=numberField(root,"模板右边界（不含）"); cropBottom=numberField(root,"模板下边界（不含）");
+        preview.setSelectionListener(rect -> {
+            if (selectionMode.getCheckedRadioButtonId() == selectSearch.getId()) {
+                left.setText(Integer.toString(rect.left)); top.setText(Integer.toString(rect.top));
+                right.setText(Integer.toString(rect.right)); bottom.setText(Integer.toString(rect.bottom));
+                status.setText("已填入搜索区域；尚未匹配。区域外的候选不会参与比较。");
+            } else {
+                cropLeft.setText(Integer.toString(rect.left)); cropTop.setText(Integer.toString(rect.top));
+                cropRight.setText(Integer.toString(rect.right)); cropBottom.setText(Integer.toString(rect.bottom));
+                status.setText("已填入模板选区；请点击裁剪模板。当前尚未裁剪或匹配。");
+            }
+        });
+        crop=new Button(this); crop.setText("从画面裁剪模板"); root.addView(crop);
+        exportTemplate=new Button(this); exportTemplate.setText("导出当前模板为 PNG"); root.addView(exportTemplate);
+        exportTemplate.setOnClickListener(v -> confirmExport());
+        TextView roiHelp=new TextView(this); roiHelp.setText("搜索区域：全留空搜索整张画面；或填写左、上、右、下像素边界（右、下不包含）。缩小区域可减少计算。匹配位置仅在所选区域内唯一。"); root.addView(roiHelp);
+        left=numberField(root,"左边界"); top=numberField(root,"上边界");
+        right=numberField(root,"右边界（不含）"); bottom=numberField(root,"下边界（不含）");
+        clearRegion=new Button(this); clearRegion.setText("清除搜索区域（改为全图）"); root.addView(clearRegion);
+        clearRegion.setOnClickListener(v -> { left.setText(""); top.setText(""); right.setText(""); bottom.setText(""); preview.clearMarker(); status.setText("搜索范围已改为全图；尚未匹配。"); });
+        threshold=numberField(root,"相似度百分比（90–100）"); threshold.setText("100");
+        run=new Button(this); run.setText("开始离线比较"); root.addView(run);
+        TextView multiHelp=new TextView(this); multiHelp.setText("多场景静态图片诊断：将当前模板命名后加入候选（最多8个），再选择要比较的画面。共享上方区域和相似度，结果只用于人工核对，不识别实时画面、不执行动作。离开页面后候选会丢失。"); root.addView(multiHelp);
+        sceneName=new EditText(this); sceneName.setSingleLine(true); sceneName.setHint("场景名称（最多40字）"); sceneName.setFilters(new InputFilter[]{new InputFilter.LengthFilter(40)}); root.addView(sceneName);
+        addScene=new Button(this); addScene.setText("将当前模板加入场景候选"); root.addView(addScene);
+        clearScenes=new Button(this); clearScenes.setText("清空场景候选"); root.addView(clearScenes);
+        scanScenes=new Button(this); scanScenes.setText("比较当前画面的场景候选"); root.addView(scanScenes);
+        bankStatus=new TextView(this); root.addView(bankStatus);
+        TextView auditHelp=new TextView(this); auditHelp.setText("人工标注：每次比较前选出你认为图片属于哪个候选，或不属于任何候选。统计只记录本页内存，依赖人工标注，不代表实机准确率；修改候选会清空统计，修改搜索区域或阈值不会清空，会混合不同设置。"); root.addView(auditHelp);
+        expectedScene=new Spinner(this); root.addView(expectedScene);
+        auditStatus=new TextView(this); root.addView(auditStatus);
+        clearAudit=new Button(this); clearAudit.setText("清空人工标注统计"); root.addView(clearAudit);
+        clearAudit.setOnClickListener(v -> { audit.clear(); renderAudit(); status.setText("统计已清空。"); });
+        renderBank(); renderAudit();
+        selection=new TextView(this); root.addView(selection);
+        status=new TextView(this); status.setText("请选择两张图片。单个文件最多8 MiB、200万像素；模板需不大于画面。"); root.addView(status);
+        chooseFrame.setOnClickListener(v -> choose(FRAME)); chooseTemplate.setOnClickListener(v -> choose(TEMPLATE));
+        run.setOnClickListener(v -> compare()); crop.setOnClickListener(v -> cropTemplate());
+        addScene.setOnClickListener(v -> addScene());
+        clearScenes.setOnClickListener(v -> { bank.clear(); audit.clear(); renderBank(); renderAudit(); status.setText("场景候选和统计已清空。"); });
+        scanScenes.setOnClickListener(v -> scanScenes()); renderSelection();
+        ScrollView scroll=new ScrollView(this); scroll.addView(root); setContentView(scroll);
+    }
+    private void choose(int request) {
+        try { startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"),request); }
+        catch (ActivityNotFoundException e) { status.setText("系统没有可用的文件选择器。"); }
+    }
+    private void confirmExport() {
+        if (template == null) { status.setText("请先选择或裁剪模板。"); return; }
+        new AlertDialog.Builder(this).setMessage("模板可能包含私人或游戏画面。PNG 未加密；系统文件提供方可能联网。请自行选择可信位置，继续吗？")
+                .setNegativeButton("取消",null).setPositiveButton("选择位置",(dialog,which) -> {
+                    try {
+                        Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                                .setType("image/png").putExtra(Intent.EXTRA_TITLE,"paodao-template.png");
+                        startActivityForResult(i,EXPORT_TEMPLATE);
+                    } catch (ActivityNotFoundException e) { status.setText("系统没有可用的文件选择器。"); }
+                }).show();
+    }
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request,result,data);
+        if (result != RESULT_OK || data == null || data.getData() == null) return;
+        if (request == EXPORT_TEMPLATE) { exportTo(data.getData()); return; }
+        if (request != FRAME && request != TEMPLATE) return;
+        Uri uri=data.getData(); busy(true); status.setText("正在读取所选图片……");
+        worker.execute(() -> {
+            Image loaded=null;
+            try { loaded=readImage(uri); } catch (IOException | RuntimeException e) { /* report generic error on main thread */ }
+            final Image value=loaded;
+            runOnUiThread(() -> {
+                if (destroyed) return;
+                if (request == FRAME) {
+                    frame=value;
+                    if (value == null) preview.setImage(null,0,0); else preview.setImage(value.pixels,value.width,value.height);
+                } else { template=value; preview.clearMarker(); }
+                renderSelection(); busy(false);
+                status.setText(value == null ? "图片读取失败、格式无效或超过限制；该选择已清除。" : "图片已载入内存；尚未比较。");
+            });
+        });
+    }
+    private void exportTo(Uri uri) {
+        final Image selected=template;
+        if (selected == null) { status.setText("模板已丢失，未写入；所选文件可能为空，请重新选择模板并检查文件。"); return; }
+        busy(true); status.setText("正在写入模板……");
+        worker.execute(() -> {
+            boolean ok=false; Bitmap bitmap=null;
+            try {
+                bitmap=Bitmap.createBitmap(selected.pixels,selected.width,selected.height,Bitmap.Config.ARGB_8888);
+                try (OutputStream output=getContentResolver().openOutputStream(uri,"wt")) {
+                    if (output == null) throw new IOException("Cannot open document");
+                    if (!bitmap.compress(Bitmap.CompressFormat.PNG,100,output)) throw new IOException("Cannot encode PNG");
+                    output.flush();
+                }
+                ok=true;
+            } catch (IOException | RuntimeException e) { /* report generic error without exposing paths */ }
+            finally { if (bitmap != null) bitmap.recycle(); }
+            final boolean success=ok;
+            runOnUiThread(() -> { if (!destroyed) {
+                busy(false); status.setText(success ? "模板已写入所选位置；未加密，不能证明识别有效。" : "导出失败；所选文件可能为空或不完整，请检查后重试。");
+            } });
+        });
+    }
+    private Image readImage(Uri uri) throws IOException {
+        ByteArrayOutputStream output=new ByteArrayOutputStream();
+        try (InputStream in=getContentResolver().openInputStream(uri)) {
+            if (in == null) throw new IOException("Cannot open image");
+            byte[] block=new byte[8192]; int n;
+            while ((n=in.read(block)) != -1) {
+                if (Thread.currentThread().isInterrupted() || n == 0 || output.size() > MAX_BYTES-n) throw new IOException("Image too large or interrupted");
+                output.write(block,0,n);
+            }
+        }
+        byte[] bytes=output.toByteArray();
+        BitmapFactory.Options bounds=new BitmapFactory.Options(); bounds.inJustDecodeBounds=true;
+        BitmapFactory.decodeByteArray(bytes,0,bytes.length,bounds);
+        if (bounds.outWidth < 1 || bounds.outHeight < 1 || bounds.outWidth > 4096 || bounds.outHeight > 4096 ||
+                (long)bounds.outWidth*bounds.outHeight > MAX_PIXELS) throw new IOException("Invalid image size");
+        BitmapFactory.Options opts=new BitmapFactory.Options(); opts.inPreferredConfig=Bitmap.Config.ARGB_8888; opts.inScaled=false;
+        Bitmap bitmap=BitmapFactory.decodeByteArray(bytes,0,bytes.length,opts);
+        if (bitmap == null) throw new IOException("Invalid image");
+        try {
+            int w=bitmap.getWidth(), h=bitmap.getHeight();
+            if (w != bounds.outWidth || h != bounds.outHeight || (long)w*h > MAX_PIXELS) throw new IOException("Unexpected image size");
+            int[] pixels=new int[w*h]; bitmap.getPixels(pixels,0,w,0,0,w,h);
+            for (int p:pixels) if ((p >>> 24) != 255) throw new IOException("Transparent image");
+            return new Image(pixels,w,h);
+        } finally { bitmap.recycle(); }
+    }
+    private void cropTemplate() {
+        if (frame == null) { status.setText("请先选择画面图片。"); return; }
+        try {
+            ImageCrop.Result result=ImageCrop.crop(frame.pixels,frame.width,frame.height,
+                    cropLeft.getText().toString(),cropTop.getText().toString(),cropRight.getText().toString(),cropBottom.getText().toString());
+            template=new Image(result.pixels,result.width,result.height);
+            int l=Integer.parseInt(cropLeft.getText().toString()), t=Integer.parseInt(cropTop.getText().toString());
+            preview.mark(l,t,l+result.width,t+result.height); renderSelection();
+            status.setText("已从当前画面裁剪模板，仅存在本页内存。与来源画面匹配不代表能识别其他画面。");
+        } catch (IllegalArgumentException e) { status.setText(e.getMessage()+"；保留原模板。"); }
+    }
+    private void addScene() {
+        if (template == null) { status.setText("请先选择或裁剪当前模板。"); return; }
+        try { bank.add(sceneName.getText().toString(),template.pixels,template.width,template.height); audit.clear(); renderBank(); renderAudit();
+            status.setText("已复制为内存候选并清空统计。更换当前模板不会修改已添加的候选。");
+        } catch (IllegalArgumentException e) { status.setText(e.getMessage()+"；没有添加。"); }
+    }
+    private void renderBank() {
+        List<String> names=bank.names(); bankStatus.setText("候选（仅内存）："+(names.isEmpty() ? "无" : android.text.TextUtils.join("、",names)));
+        List<String> labels=new ArrayList<>(); labels.add("请选择人工标注"); labels.add("人工标注：不属于任何候选");
+        for (String name:names) labels.add("人工标注："+name);
+        ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,labels);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item); expectedScene.setAdapter(adapter);
+    }
+    private void renderAudit() {
+        auditStatus.setText("人工标注统计 "+audit.total()+"/100：正确场景 "+audit.count(RecognitionAudit.Verdict.CORRECT_SCENE)
+                +"，正确排除 "+audit.count(RecognitionAudit.Verdict.CORRECT_NONE)+"，误报 "+audit.count(RecognitionAudit.Verdict.FALSE_POSITIVE)
+                +"，错场景 "+audit.count(RecognitionAudit.Verdict.WRONG_SCENE)+"，漏报 "+audit.count(RecognitionAudit.Verdict.MISSED_SCENE)
+                +"，未判定 "+audit.count(RecognitionAudit.Verdict.INCONCLUSIVE)+"。仅针对手选静态图片。");
+    }
+    private void scanScenes() {
+        if (frame == null) { status.setText("请先选择画面图。"); return; }
+        final List<OfflineSceneScanner.Candidate> candidates;
+        try { candidates=bank.candidates(left.getText().toString(),top.getText().toString(),right.getText().toString(),bottom.getText().toString(),
+                    threshold.getText().toString(),frame.width,frame.height); }
+        catch (IllegalArgumentException e) { status.setText(e.getMessage()+"；未比较。"); return; }
+        if (audit.total() >= RecognitionAudit.MAX_RECORDS) { status.setText("统计已满，请先清空统计。"); return; }
+        final List<String> names=bank.names(); final int selected=expectedScene.getSelectedItemPosition();
+        if (selected < 1 || selected > names.size()+1) { status.setText("请先选择本张图片的人工标注。"); return; }
+        final String expected=selected==1 ? null : names.get(selected-2);
+        final Set<String> expectedCandidates=new HashSet<>(names);
+        Image f=frame; preview.clearMarker(); busy(true); status.setText("正在离线比较场景候选……");
+        worker.execute(() -> {
+            long timestamp=SystemClock.elapsedRealtime(); // Static file comparison, not live capture.
+            OfflineSceneScanner.Result result=OfflineSceneScanner.scan(f.pixels,f.width,f.height,timestamp,5000,candidates,SystemClock::elapsedRealtime);
+            String message;
+            switch (result.state) {
+                case OBSERVED_SINGLE_CANDIDATE: message="静态图片在所选区域内的唯一候选："+result.scene+"。需人工核对，不代表真实场景或允许执行。"; break;
+                case UNKNOWN: message="没有场景候选匹配，需人工核对。"; break;
+                case CONFLICT: message="场景候选冲突或匹配位置不唯一，需人工核对。"; break;
+                default: message="候选无效、计算量超限或比较超时；没有识别结果。";
+            }
+            final String text=message;
+            runOnUiThread(() -> { if (!destroyed) {
+                try { audit.record(expectedCandidates,expected,result.state,result.scene); renderAudit(); expectedScene.setSelection(0); status.setText(text+" 已按你的人工标注计入统计；下次请重新标注。"); }
+                catch (IllegalArgumentException e) { status.setText(text+" 统计记录失败。"); }
+                busy(false);
+            } });
+        });
+    }
+    private void compare() {
+        if (frame == null || template == null) { status.setText("请先选择两张有效图片。"); return; }
+        if (template.width > frame.width || template.height > frame.height) { status.setText("模板尺寸不能大于画面。"); return; }
+        final DiagnosticMatchConfig config;
+        try { config=DiagnosticMatchConfig.parse(left.getText().toString(),top.getText().toString(),right.getText().toString(),
+                bottom.getText().toString(),threshold.getText().toString(),frame.width,frame.height,template.width,template.height); }
+        catch (IllegalArgumentException e) { status.setText(e.getMessage()+"；未比较。"); return; }
+        Image f=frame, t=template; preview.clearMarker(); busy(true); status.setText("正在比较；大型搜索会被拒绝。");
+        worker.execute(() -> {
+            String message; TemplateMatcher.Result matched=null;
+            try {
+                // Static file test only: this timestamp marks the comparison, not a live capture.
+                long now=SystemClock.elapsedRealtime();
+                TemplateMatcher.Result r=TemplateMatcher.find(f.pixels,f.width,f.height,t.pixels,t.width,t.height,
+                        config.left,config.top,config.right,config.bottom,now,now,5000,config.threshold,DiagnosticMatchConfig.MARGIN);
+                if (r.status == TemplateMatcher.Status.MATCH) matched=r;
+                switch (r.status) {
+                    case MATCH: message="区域内唯一候选：图片内左上角 ("+r.x+", "+r.y+")，相似度 "+(r.score/100.0)+"%。不是设备坐标，也不是执行许可。"; break;
+                    case NO_MATCH: message="区域内没有达到所设相似度的模板。"; break;
+                    case AMBIGUOUS: message="最佳位置与另一候选相差不超过1个百分点，无法确定坐标。"; break;
+                    case TOO_EXPENSIVE: message="计算量超限；请缩小搜索区域或使用更小图片。"; break;
+                    default: message="比较未得到有效结果。";
+                }
+            } catch (RuntimeException e) { message="比较失败：图片数据或参数无效。"; }
+            final String text=message; final TemplateMatcher.Result result=matched;
+            runOnUiThread(() -> { if (!destroyed) {
+                if (result != null) preview.mark(result.x,result.y,result.x+t.width,result.y+t.height);
+                busy(false); status.setText(text);
+            } });
+        });
+    }
+    private EditText numberField(LinearLayout root,String hint) {
+        EditText e=new EditText(this); e.setHint(hint); e.setSingleLine(true); e.setInputType(InputType.TYPE_CLASS_NUMBER);
+        e.setFilters(new InputFilter[]{new InputFilter.LengthFilter(5)}); root.addView(e); return e;
+    }
+    private void busy(boolean value) {
+        if (value) preview.cancelSelection();
+        preview.setEnabled(!value); selectTemplate.setEnabled(!value); selectSearch.setEnabled(!value);
+        chooseFrame.setEnabled(!value); chooseTemplate.setEnabled(!value); crop.setEnabled(!value);
+        exportTemplate.setEnabled(!value); clearRegion.setEnabled(!value); run.setEnabled(!value);
+        addScene.setEnabled(!value); clearScenes.setEnabled(!value); scanScenes.setEnabled(!value); clearAudit.setEnabled(!value); expectedScene.setEnabled(!value);
+        for (EditText input : new EditText[]{left,top,right,bottom,threshold,cropLeft,cropTop,cropRight,cropBottom,sceneName}) input.setEnabled(!value);
+    }
+    private void renderSelection() {
+        selection.setText("画面："+size(frame)+"；模板："+size(template));
+    }
+    private String size(Image image) { return image == null ? "未选择" : image.width+" × "+image.height; }
+    @Override protected void onPause() { preview.cancelSelection(); super.onPause(); }
+    @Override protected void onDestroy() { destroyed=true; worker.shutdownNow(); frame=null; template=null; bank.clear(); preview.setImage(null,0,0); super.onDestroy(); }
+}

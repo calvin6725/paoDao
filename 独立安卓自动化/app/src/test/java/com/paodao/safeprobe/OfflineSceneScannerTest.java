@@ -1,0 +1,50 @@
+package com.paodao.safeprobe;
+
+import org.junit.Test;
+import java.util.Arrays;
+import java.util.Collections;
+import static org.junit.Assert.*;
+
+public class OfflineSceneScannerTest {
+    private static final int B=0xff000000, W=0xffffffff, R=0xffff0000;
+    private OfflineSceneScanner.Candidate candidate(String n,int p) {
+        return new OfflineSceneScanner.Candidate(n,new int[]{p},1,1,0,0,3,1,10000,0);
+    }
+    private OfflineSceneScanner.Result scan(int[] frame, OfflineSceneScanner.Clock clock, OfflineSceneScanner.Candidate... candidates) {
+        return OfflineSceneScanner.scan(frame,3,1,100,100,Arrays.asList(candidates),clock);
+    }
+    @Test public void detectsSingleCandidateAndUnknown() {
+        OfflineSceneScanner.Result r=scan(new int[]{B,W,B},()->110,candidate("white",W),candidate("red",R));
+        assertEquals(OfflineSceneScanner.State.OBSERVED_SINGLE_CANDIDATE,r.state); assertEquals("white",r.scene);
+        r=scan(new int[]{B,B,B},()->110,candidate("white",W),candidate("red",R));
+        assertEquals(OfflineSceneScanner.State.UNKNOWN,r.state); assertNull(r.scene);
+    }
+    @Test public void ambiguousOrMultipleMatchesHaveNoScene() {
+        OfflineSceneScanner.Result r=scan(new int[]{W,W,B},()->110,candidate("white",W));
+        assertEquals(OfflineSceneScanner.State.CONFLICT,r.state); assertNull(r.scene);
+        r=scan(new int[]{W,R,B},()->110,candidate("white",W),candidate("red",R));
+        assertEquals(OfflineSceneScanner.State.CONFLICT,r.state); assertNull(r.scene);
+    }
+    @Test public void expiryAndClockRegressionDuringScanFailClosed() {
+        final long[] ticks={110,111,201}; final int[] i={0};
+        OfflineSceneScanner.Result r=scan(new int[]{B,W,B},()->ticks[i[0]++],candidate("white",W));
+        assertEquals(OfflineSceneScanner.State.INVALID_OR_EXPIRED,r.state); assertNull(r.scene);
+        final long[] backwards={110,109}; i[0]=0;
+        r=scan(new int[]{B,W,B},()->backwards[i[0]++],candidate("white",W));
+        assertEquals(OfflineSceneScanner.State.INVALID_OR_EXPIRED,r.state);
+    }
+    @Test public void rejectsInvalidInputsAndDuplicateNames() {
+        OfflineSceneScanner.Result r=scan(new int[]{B,W,B},()->110,candidate("a",W),candidate("a",R));
+        assertEquals(OfflineSceneScanner.State.INVALID_OR_EXPIRED,r.state);
+        r=scan(new int[]{B,0,B},()->110,candidate("a",W)); assertEquals(OfflineSceneScanner.State.INVALID_OR_EXPIRED,r.state);
+        r=OfflineSceneScanner.scan(new int[]{B},1,1,100,100,Collections.emptyList(),()->110);
+        assertEquals(OfflineSceneScanner.State.INVALID_OR_EXPIRED,r.state);
+    }
+    @Test public void templatesAreCopiedAndWorkIsBounded() {
+        int[] pixels={W}; OfflineSceneScanner.Candidate c=new OfflineSceneScanner.Candidate("white",pixels,1,1,0,0,3,1,10000,0);
+        pixels[0]=R; assertEquals("white",scan(new int[]{B,W,B},()->110,c).scene);
+        int[] large=new int[1000*1000], template=new int[10*10];
+        OfflineSceneScanner.Candidate expensive=new OfflineSceneScanner.Candidate("large",template,10,10,0,0,1000,1000,10000,0);
+        assertEquals(OfflineSceneScanner.State.INVALID_OR_EXPIRED,OfflineSceneScanner.scan(large,1000,1000,100,100,Collections.singletonList(expensive),()->110).state);
+    }
+}

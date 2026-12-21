@@ -6,12 +6,15 @@ import android.graphics.Path;
 import android.graphics.Rect;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
+import java.lang.ref.WeakReference;
 import android.view.accessibility.AccessibilityEvent;
 
 /** Fixed diagnostic gestures only. No playback, no cancellation guarantee. */
 public final class ProbeService extends AccessibilityService {
     private static ProbeService instance;
     private final DispatchGate gate = new DispatchGate();
+    private static final long CALLBACK_TIMEOUT_MS=3000;
 
     @Override protected void onServiceConnected() { instance = this; }
     @Override public void onAccessibilityEvent(AccessibilityEvent event) { }
@@ -19,6 +22,7 @@ public final class ProbeService extends AccessibilityService {
     @Override public void onDestroy() { if (instance == this) instance = null; gate.lock(); super.onDestroy(); }
     static boolean available() { return instance != null && !instance.gate.locked(); }
     static boolean isBusy() { return instance != null && instance.gate.busy(); }
+    static boolean isLocked() { return instance != null && instance.gate.locked(); }
     static void activityPaused() { if (instance != null && instance.gate.busy()) instance.gate.lock(); }
     /** Blocks future dispatches on this service instance; does not cancel an in-flight gesture. */
     static boolean lockFurtherDispatch() {
@@ -49,17 +53,37 @@ public final class ProbeService extends AccessibilityService {
         Path path = new Path(); path.moveTo(x1, y1); if (swipe) path.lineTo(x2, y2);
         GestureDescription gesture = new GestureDescription.Builder()
                 .addStroke(new GestureDescription.StrokeDescription(path, 0, duration)).build();
-        final Object token = service.gate.begin();
-        if (token == null) return false;
+        final Object token=service.gate.begin(SystemClock.uptimeMillis(),CALLBACK_TIMEOUT_MS);
+        if (token==null) return false;
+        final Handler handler=new Handler(Looper.getMainLooper());
+        final WeakReference<MainActivity> page=new WeakReference<>(activity);
+        final Runnable watchdog=() -> {
+            if (service.gate.timeout(token)) {
+                MainActivity a=page.get(); if (a!=null) a.probeTimeout();
+            }
+        };
+        // If the watchdog cannot be scheduled, lock before submitting any gesture.
         try {
-            boolean accepted = service.dispatchGesture(gesture, new GestureResultCallback() {
-                @Override public void onCompleted(GestureDescription g) { if (service.gate.finish(token)) activity.probeCallback(true); }
-                @Override public void onCancelled(GestureDescription g) { if (service.gate.finish(token)) { service.gate.lock(); activity.probeCallback(false); } }
-            }, new Handler(Looper.getMainLooper()));
-            if (!accepted) service.gate.lock();
+            if (!handler.postDelayed(watchdog,CALLBACK_TIMEOUT_MS)) { service.gate.lock(); return false; }
+        } catch (RuntimeException error) { service.gate.lock(); return false; }
+        try {
+            boolean accepted=service.dispatchGesture(gesture,new GestureResultCallback() {
+                private void result(boolean completed) {
+                    handler.removeCallbacks(watchdog);
+                    boolean wasLocked=service.gate.locked();
+                    boolean acceptedByGate=service.gate.finish(token,SystemClock.uptimeMillis());
+                    MainActivity a=page.get();
+                    if (!acceptedByGate && !wasLocked && service.gate.locked() && a!=null) a.probeTimeout();
+                    if (acceptedByGate && !completed) service.gate.lock();
+                    if (a!=null) a.probeCallback(completed,acceptedByGate);
+                }
+                @Override public void onCompleted(GestureDescription g) { result(true); }
+                @Override public void onCancelled(GestureDescription g) { result(false); }
+            },handler);
+            if (!accepted) { handler.removeCallbacks(watchdog); service.gate.lock(); }
             return accepted;
         } catch (RuntimeException error) {
-            service.gate.lock(); return false;
+            handler.removeCallbacks(watchdog); service.gate.lock(); return false;
         }
     }
 }

@@ -30,6 +30,31 @@ public class GestureRecorderTest {
     }
     @Test public void returningToStartAfterMovementIsNotATap() {
         GestureRecorder r=new GestureRecorder(); r.start(10,10,101,101,0);
-        r.move(80,80,101,101); assertNull(r.end(10,10,101,101,500)); assertEquals(0,r.size());
+        r.move(80,80,101,101,200); assertNull(r.end(10,10,101,101,500)); assertEquals(0,r.size());
+    }
+    @Test public void anomalousIntermediateAndFinalEventsCannotBecomeActions() {
+        GestureRecorder r=new GestureRecorder(); assertTrue(r.start(1,1,101,101,0));
+        r.rejectEvent(false); assertNull(r.end(90,90,101,101,500)); assertEquals(0,r.size());
+        assertTrue(r.start(1,1,101,101,1000)); r.rejectEvent(true);
+        assertNull(r.end(1,1,101,101,1100)); assertEquals(0,r.size());
+        assertTrue(r.start(1,1,101,101,1200)); assertEquals("TAP 1 1",r.end(1,1,101,101,1300));
+    }
+    @Test public void acceptsStraightSamplesButRejectsCurvesAndBacktracking() {
+        GestureRecorder r=new GestureRecorder(); r.start(0,0,101,101,0);
+        r.move(20,20,101,101,100); r.move(50,50,101,101,200);
+        assertEquals("SWIPE 0 0 100 100 500",r.end(100,100,101,101,500));
+        r.start(0,0,101,101,1000); r.move(50,80,101,101,1100); assertNull(r.end(100,100,101,101,1500));
+        r.start(0,0,101,101,2000); r.move(70,70,101,101,2100); r.move(30,30,101,101,2200); assertNull(r.end(100,100,101,101,2500));
+        assertEquals(1,r.size());
+    }
+    @Test public void rejectsOutOfOrderHistoricalAndFinalTimes() {
+        GestureRecorder r=new GestureRecorder(); r.start(0,0,101,101,100);
+        r.move(20,20,101,101,200); r.move(30,30,101,101,199); assertNull(r.end(100,100,101,101,500));
+        r.start(0,0,101,101,600); r.move(30,30,101,101,800); assertNull(r.end(100,100,101,101,799));
+    }
+    @Test public void excessDistinctSamplesFailClosed() {
+        GestureRecorder r=new GestureRecorder(); r.start(0,0,101,101,0);
+        for (int i=0;i<257;i++) r.move(i%101,i/101,101,101,i+1);
+        assertNull(r.end(100,2,101,101,500)); assertEquals(0,r.size());
     }
 }

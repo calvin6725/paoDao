@@ -1,0 +1,90 @@
+package com.paodao.safeprobe;
+
+import android.app.Activity;
+import android.content.SharedPreferences;
+import android.os.Bundle;
+import android.text.InputFilter;
+import android.widget.ArrayAdapter;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.Spinner;
+import android.widget.TextView;
+
+/** Interactive fictional rehearsal; never captures screen, connects to service, or issues actions. */
+public final class OfflineRunRehearsalActivity extends Activity {
+    private OfflineRouteRehearsal rehearsal;
+    private boolean wasPaused;
+    private Spinner scenario,outcome;
+    private EditText before,after;
+    private TextView status,detail;
+    @Override protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        LinearLayout root=new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setPadding(24,24,24,24);
+        TextView note=new TextView(this);
+        note.setText("完整单局文字演练：以下所有状态、画面、结果均由你假设，不读取手机或游戏，不触摸屏幕，不是急停或执行许可。需要事先保存路线绑定及每步检查点。离开页面会停止本次演练。"); root.addView(note);
+        scenario=new Spinner(this); scenario.setAdapter(adapter(new String[]{"假设正常（不是实际检测）","假设用户停止","假设控制丢失","假设死亡或断线","假设库存变化不明","假设动作结果不明","假设时间未知","假设时间不足","假设出现结算"})); root.addView(scenario);
+        detail=new TextView(this); root.addView(detail);
+        before=field(root,"假设观察到的动作前画面"); after=field(root,"假设观察到的动作后画面");
+        Button advance=button(root,"模拟推进一个准备阶段");
+        Button begin=button(root,"模拟检查前画面并显示动作");
+        Button finish=button(root,"模拟检查后画面并完成一步");
+        Button routeDone=button(root,"模拟已确认出口，进入结果核验");
+        outcome=new Spinner(this); outcome.setAdapter(adapter(new String[]{"假设撤离","假设失败","假设人工停止","假设未知"})); root.addView(outcome);
+        Button result=button(root,"模拟已核验结果");
+        Button stop=button(root,"停止本次文字演练（不是急停）");
+        Button reload=button(root,"重新加载已保存路线和检查点");
+        status=new TextView(this); root.addView(status);
+        advance.setOnClickListener(v -> { if (ready()) { rehearsal.advance(rehearsal.phase(),true,observation()); render("已处理一次假设准备事件。"); } });
+        begin.setOnClickListener(v -> {
+            if (!ready()) return;
+            String action=rehearsal.begin(before.getText().toString(),observation());
+            after.setText(""); render(action == null ? "没有显示动作。" : "仅模拟显示："+action+"；未执行。");
+        });
+        finish.setOnClickListener(v -> { if (ready()) { boolean ok=rehearsal.finish(after.getText().toString(),observation()); if (ok) { before.setText(""); after.setText(""); } render(ok ? "仅模拟确认了该步。" : "模拟步骤未通过。"); } });
+        routeDone.setOnClickListener(v -> { if (ready()) { rehearsal.finishRoute(true,observation()); render("已处理假设出口核验；没有实际撤离。"); } });
+        result.setOnClickListener(v -> { if (ready()) { int index=outcome.getSelectedItemPosition();
+            if (index<0 || index>=OfflineRunSession.Outcome.values().length) { status.setText("请选择假设结果。"); return; }
+            rehearsal.verifyResult(OfflineRunSession.Outcome.values()[index],true,observation()); render("已处理假设结算结果；不是实际战绩。");
+        } });
+        stop.setOnClickListener(v -> { if (rehearsal!=null) rehearsal.stop(); render("已停止文字演练；不是设备急停。"); });
+        reload.setOnClickListener(v -> load());
+        ScrollView scroll=new ScrollView(this); scroll.addView(root); setContentView(scroll); load();
+    }
+    private ArrayAdapter<String> adapter(String[] values) {
+        ArrayAdapter<String> a=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,values);
+        a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item); return a;
+    }
+    private EditText field(LinearLayout root,String hint) {
+        EditText e=new EditText(this); e.setSingleLine(true); e.setHint(hint); e.setFilters(new InputFilter[]{new InputFilter.LengthFilter(64)}); root.addView(e); return e;
+    }
+    private Button button(LinearLayout root,String title) { Button b=new Button(this); b.setText(title); root.addView(b); return b; }
+    private SafetyDecision.Observation observation() {
+        int selected=scenario.getSelectedItemPosition();
+        return selected < 0 || selected >= SimulationScenario.Kind.values().length ? null : SimulationScenario.create(SimulationScenario.Kind.values()[selected]);
+    }
+    private boolean ready() { if (rehearsal!=null) return true; status.setText("未加载有效路线和检查点。"); return false; }
+    private void load() {
+        if (rehearsal!=null) rehearsal.stop(); rehearsal=null;
+        try {
+            SavedRouteContext route=SavedRouteContext.read(this);
+            SharedPreferences saved=getSharedPreferences("checkpoint_draft_v1",MODE_PRIVATE);
+            String text=saved.getString("text","");
+            CheckpointPlan.load(saved.getString("archive",""),route.archive,text,route.actions);
+            rehearsal=new OfflineRouteRehearsal(route.actions,text); before.setText(""); after.setText(""); scenario.setSelection(0); outcome.setSelection(0);
+            render("已加载已保存路线和检查点。所有状态均为人工假设。");
+        } catch (IllegalArgumentException e) { detail.setText("没有可用演练。"); status.setText("无法加载：请保存并核对路线绑定、设备配置和逐步检查点。"); }
+    }
+    private void render(String message) {
+        if (rehearsal==null) { status.setText(message); return; }
+        String pre=rehearsal.expectedBefore(), post=rehearsal.expectedAfter();
+        detail.setText("模拟阶段："+rehearsal.phase()+"；已模拟完成 "+rehearsal.completedSteps()+"/"+rehearsal.size()
+                +(pre == null ? "\n没有剩余步骤。" : "\n当前预期（非识别）："+pre+" -> "+post)
+                +(rehearsal.reason() == null ? "" : "\n模拟原因："+rehearsal.reason())
+                +(rehearsal.outcome() == null ? "" : "\n假设结果："+rehearsal.outcome()));
+        status.setText(message+" 所有结果均为假设，不代表设备状态。");
+    }
+    @Override protected void onPause() { if (rehearsal!=null) rehearsal.stop(); wasPaused=true; super.onPause(); }
+    @Override protected void onResume() { super.onResume(); if (wasPaused && rehearsal!=null && detail!=null) render("从其他页面返回后，本次演练已停止或结束。"); wasPaused=false; }
+}

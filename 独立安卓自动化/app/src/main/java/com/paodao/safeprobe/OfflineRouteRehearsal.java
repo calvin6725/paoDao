@@ -1,0 +1,68 @@
+package com.paodao.safeprobe;
+
+/** Composes simulated checkpoints and simulated session. No device access, timer or action dispatch.
+ * All supplied observations and labels are fictional test inputs. Single-threaded, in-memory only.
+ */
+public final class OfflineRouteRehearsal {
+    private final CheckpointPlan checkpoints;
+    private final CheckpointSimulation steps;
+    private final OfflineRunSession session=new OfflineRunSession();
+    private String activeId;
+    public OfflineRouteRehearsal(String actions,String checkpointText) {
+        checkpoints=CheckpointPlan.parse(checkpointText,actions);
+        steps=new CheckpointSimulation(actions);
+    }
+    public OfflineRunSession.Phase phase() { return session.phase(); }
+    public String reason() { return session.reason(); }
+    public OfflineRunSession.Outcome outcome() { return session.outcome(); }
+    public int completedSteps() { return steps.position(); }
+    public int size() { return checkpoints.size(); }
+    public String expectedBefore() { return steps.position()<checkpoints.size() ? checkpoints.before(steps.position()) : null; }
+    public String expectedAfter() { return steps.position()<checkpoints.size() ? checkpoints.after(steps.position()) : null; }
+    private OfflineRunSession.Event event(OfflineRunSession.EventType t,OfflineRunSession.Phase from,String id,Boolean confirmed,OfflineRunSession.Outcome result) {
+        return new OfflineRunSession.Event(t,from,id,confirmed,result);
+    }
+    private boolean terminal() {
+        return session.phase()==OfflineRunSession.Phase.SAFE_STOP || session.phase()==OfflineRunSession.Phase.EARLY_EXIT_REVIEW || session.phase()==OfflineRunSession.Phase.DONE;
+    }
+    private void syncStop() { if (terminal()) { activeId=null; steps.stop(); } }
+    /** Explicitly rehearse one pre-route phase, never makes a real preflight check. */
+    public void advance(OfflineRunSession.Phase from,boolean confirmed,SafetyDecision.Observation observation) {
+        session.step(event(OfflineRunSession.EventType.ADVANCE,from,null,confirmed,null),observation); syncStop();
+    }
+    /** Returns action text for display only; no gesture is issued. */
+    public String begin(String simulatedBefore,SafetyDecision.Observation observation) {
+        if (terminal()) return null;
+        if (steps.position()>=checkpoints.size() || activeId!=null) { stop(); return null; }
+        String id="step-"+(steps.position()+1);
+        session.step(event(OfflineRunSession.EventType.BEGIN_SEGMENT,null,id,null,null),observation);
+        if (session.phase()!=OfflineRunSession.Phase.ROUTE || !session.segmentActive()) { syncStop(); return null; }
+        int index=steps.position();
+        String text=steps.begin(checkpoints.before(index),simulatedBefore,checkpoints.after(index));
+        if (text==null) { stop(); return null; }
+        activeId=id; return text;
+    }
+    /** Even successful output is a fictional rehearsal, not a physical observation. */
+    public boolean finish(String simulatedAfter,SafetyDecision.Observation observation) {
+        if (terminal()) return false;
+        if (activeId==null) { stop(); return false; }
+        boolean matched=checkpoints.after(steps.position()).equals(simulatedAfter);
+        session.step(event(OfflineRunSession.EventType.SEGMENT_RESULT,null,activeId,matched,null),observation);
+        activeId=null;
+        if (session.phase()!=OfflineRunSession.Phase.ROUTE || session.segmentActive()) { syncStop(); return false; }
+        if (!steps.finish(simulatedAfter)) { stop(); return false; }
+        return true;
+    }
+    /** Route completion only transitions to simulated result verification, never claims extraction. */
+    public void finishRoute(boolean exitSimulatedVerified,SafetyDecision.Observation observation) {
+        if (terminal()) return;
+        if (activeId!=null || steps.position()!=checkpoints.size()) { stop(); return; }
+        session.step(event(OfflineRunSession.EventType.ROUTE_FINISHED,null,null,exitSimulatedVerified,null),observation); syncStop();
+    }
+    public void verifyResult(OfflineRunSession.Outcome outcome,boolean evidenceSimulatedVerified,SafetyDecision.Observation observation) {
+        if (terminal()) return;
+        if (activeId!=null || steps.position()!=checkpoints.size()) { stop(); return; }
+        session.step(event(OfflineRunSession.EventType.RESULT,null,null,evidenceSimulatedVerified,outcome),observation); syncStop();
+    }
+    public void stop() { steps.stop(); activeId=null; session.step(event(OfflineRunSession.EventType.STOP,null,null,null,null),null); }
+}

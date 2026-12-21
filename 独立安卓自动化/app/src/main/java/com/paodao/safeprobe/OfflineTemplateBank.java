@@ -1,0 +1,39 @@
+package com.paodao.safeprobe;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/** Bounded in-memory candidates for manual diagnostics, never executes actions. */
+public final class OfflineTemplateBank {
+    public static final int MAX_ENTRIES=8, MAX_TOTAL_PIXELS=800000, MAX_ENTRY_PIXELS=200000;
+    private static final class Entry {
+        final String name; final int[] pixels; final int width,height;
+        Entry(String name,int[] pixels,int width,int height) { this.name=name; this.pixels=pixels; this.width=width; this.height=height; }
+    }
+    private final List<Entry> entries=new ArrayList<>();
+    private int total;
+    public void add(String name,int[] pixels,int width,int height) {
+        if (name == null || name.isEmpty() || name.length()>40 || !name.equals(name.trim())) throw new IllegalArgumentException("场景名称须为1至40字符且首尾无空白");
+        for (int i=0;i<name.length();i++) if (Character.isISOControl(name.charAt(i))) throw new IllegalArgumentException("场景名称不能包含控制字符");
+        for (Entry e:entries) if (e.name.equals(name)) throw new IllegalArgumentException("场景名称已存在");
+        if (pixels == null || width < 1 || height < 1 || (long)width*height != pixels.length || pixels.length > MAX_ENTRY_PIXELS)
+            throw new IllegalArgumentException("单个模板最多20万像素");
+        if (entries.size() >= MAX_ENTRIES || total > MAX_TOTAL_PIXELS-pixels.length) throw new IllegalArgumentException("最多8个模板且总共不超过80万像素");
+        for (int pixel:pixels) if ((pixel >>> 24) != 255) throw new IllegalArgumentException("模板不能含透明像素");
+        entries.add(new Entry(name,pixels.clone(),width,height)); total+=pixels.length;
+    }
+    public void clear() { entries.clear(); total=0; }
+    public int size() { return entries.size(); }
+    public List<String> names() { List<String> names=new ArrayList<>(); for (Entry e:entries) names.add(e.name); return names; }
+    /** Build validated independent templates; caller controls selection of one common static frame. */
+    public List<OfflineSceneScanner.Candidate> candidates(String left,String top,String right,String bottom,String threshold,int width,int height) {
+        if (entries.isEmpty()) throw new IllegalArgumentException("请先添加场景模板");
+        List<OfflineSceneScanner.Candidate> result=new ArrayList<>();
+        for (Entry e:entries) {
+            DiagnosticMatchConfig config=DiagnosticMatchConfig.parse(left,top,right,bottom,threshold,width,height,e.width,e.height);
+            result.add(new OfflineSceneScanner.Candidate(e.name,e.pixels,e.width,e.height,config.left,config.top,config.right,config.bottom,
+                    config.threshold,DiagnosticMatchConfig.MARGIN));
+        }
+        return result;
+    }
+}
