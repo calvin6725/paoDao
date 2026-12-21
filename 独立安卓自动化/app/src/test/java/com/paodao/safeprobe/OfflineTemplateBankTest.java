@@ -29,6 +29,16 @@ public class OfflineTemplateBankTest {
         r=OfflineSceneScanner.scan(new int[]{W,R,B},3,1,100,100,bank.candidates("","","","","100",3,1),()->101);
         assertEquals(OfflineSceneScanner.State.CONFLICT,r.state);
     }
+    @Test public void sourceFingerprintsAreOptionalAndClearedWithTemplates() {
+        OfflineTemplateBank bank=new OfflineTemplateBank();
+        OfflineAuditSession.SampleKey first=OfflineAuditSession.fingerprint(new int[]{B,W},2,1);
+        OfflineAuditSession.SampleKey same=OfflineAuditSession.fingerprint(new int[]{B,W},2,1);
+        OfflineAuditSession.SampleKey other=OfflineAuditSession.fingerprint(new int[]{W,B},2,1);
+        bank.add("出生点",new int[]{W},1,1,first);
+        assertTrue(bank.usesSource(same)); assertFalse(bank.usesSource(other)); assertFalse(bank.usesSource(null));
+        bank.clear(); assertFalse(bank.usesSource(first));
+        bank.add("导入的模板",new int[]{W},1,1); assertFalse(bank.usesSource(first));
+    }
     @Test public void everyTemplateMustFitTheRegion() {
         OfflineTemplateBank bank=new OfflineTemplateBank(); bank.add("wide",new int[]{W,W},2,1);
         try { bank.candidates("0","0","1","1","100",3,1); fail(); } catch (IllegalArgumentException expected) { }

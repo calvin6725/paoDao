@@ -507,7 +507,16 @@ test('static image audit separates settings and flags possible repeat samples',(
  const a=read('java/com/paodao/safeprobe/OfflineAuditSession.java');
  const ui=read('java/com/paodao/safeprobe/ImageMatchActivity.java');
  assert.match(a,/samples\.contains\(sample\)/); assert.match(a,/audit\.clear\(\); samples\.clear\(\)/);
- assert.match(ui,/OfflineAuditSession\.fingerprint\(f\.pixels,f\.width,f\.height\)/);
+ assert.match(ui,/OfflineAuditSession\.fingerprint\(pixels,w,h\)/);
  assert.match(ui,/样本是否独立仍需人工确认/);
  assert.doesNotMatch(a,/android\.|ProbeService|dispatchGesture|startActivity/);
+});
+
+test('known template source images are not validation results or route candidates',()=>{
+ const bank=read('java/com/paodao/safeprobe/OfflineTemplateBank.java');
+ const ui=read('java/com/paodao/safeprobe/ImageMatchActivity.java');
+ assert.match(bank,/usesSource\(OfflineAuditSession\.SampleKey sample\)/);
+ assert.match(ui,/bank\.usesSource\(f\.sample\)/);
+ assert.match(ui,/不关联路线、不计入验证统计/);
+ assert.match(ui,/result\.width,result\.height,null,frame\.sample/);
 });

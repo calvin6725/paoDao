@@ -37,7 +37,10 @@ public final class ImageMatchActivity extends Activity {
     private static final int FRAME=11, TEMPLATE=12, EXPORT_TEMPLATE=13, MAX_BYTES=8*1024*1024, MAX_PIXELS=2_000_000;
     private static final class Image {
         final int[] pixels; final int width,height;
-        Image(int[] pixels,int width,int height) { this.pixels=pixels; this.width=width; this.height=height; }
+        final OfflineAuditSession.SampleKey sample,source;
+        Image(int[] pixels,int width,int height,OfflineAuditSession.SampleKey sample,OfflineAuditSession.SampleKey source) {
+            this.pixels=pixels; this.width=width; this.height=height; this.sample=sample; this.source=source;
+        }
     }
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private final OfflineTemplateBank bank=new OfflineTemplateBank();
@@ -194,7 +197,8 @@ public final class ImageMatchActivity extends Activity {
             if (w != bounds.outWidth || h != bounds.outHeight || (long)w*h > MAX_PIXELS) throw new IOException("Unexpected image size");
             int[] pixels=new int[w*h]; bitmap.getPixels(pixels,0,w,0,0,w,h);
             for (int p:pixels) if ((p >>> 24) != 255) throw new IOException("Transparent image");
-            return new Image(pixels,w,h);
+            OfflineAuditSession.SampleKey sample=OfflineAuditSession.fingerprint(pixels,w,h);
+            return new Image(pixels,w,h,sample,sample);
         } finally { bitmap.recycle(); }
     }
     private void cropTemplate() {
@@ -202,7 +206,7 @@ public final class ImageMatchActivity extends Activity {
         try {
             ImageCrop.Result result=ImageCrop.crop(frame.pixels,frame.width,frame.height,
                     cropLeft.getText().toString(),cropTop.getText().toString(),cropRight.getText().toString(),cropBottom.getText().toString());
-            template=new Image(result.pixels,result.width,result.height);
+            template=new Image(result.pixels,result.width,result.height,null,frame.sample);
             int l=Integer.parseInt(cropLeft.getText().toString()), t=Integer.parseInt(cropTop.getText().toString());
             preview.mark(l,t,l+result.width,t+result.height); renderSelection();
             status.setText("已从当前画面裁剪模板，仅存在本页内存。与来源画面匹配不代表能识别其他画面。");
@@ -210,7 +214,7 @@ public final class ImageMatchActivity extends Activity {
     }
     private void addScene() {
         if (template == null) { status.setText("请先选择或裁剪当前模板。"); return; }
-        try { bank.add(sceneName.getText().toString(),template.pixels,template.width,template.height); audit.clear(); renderBank(); renderAudit();
+        try { bank.add(sceneName.getText().toString(),template.pixels,template.width,template.height,template.source); audit.clear(); renderBank(); renderAudit();
             status.setText("已复制为内存候选并清空统计。更换当前模板不会修改已添加的候选。");
         } catch (IllegalArgumentException e) { status.setText(e.getMessage()+"；没有添加。"); }
     }
@@ -268,14 +272,12 @@ public final class ImageMatchActivity extends Activity {
         try { routeSnapshot=routeCandidatesForDiagnostic(); }
         catch (RuntimeException e) { routeSnapshot=null; }
         final List<OfflineSpawnSelection.Entry> routeLabels=routeSnapshot;
-        Image f=frame; preview.clearMarker(); busy(true); status.setText("正在离线比较场景候选……");
+        Image f=frame; final boolean sourceOverlap=bank.usesSource(f.sample);
+        preview.clearMarker(); busy(true); status.setText("正在离线比较场景候选……");
         worker.execute(() -> {
             long timestamp=SystemClock.elapsedRealtime(); // Static file comparison, not live capture.
             OfflineSceneScanner.Result result=OfflineSceneScanner.scan(f.pixels,f.width,f.height,timestamp,5000,candidates,SystemClock::elapsedRealtime);
-            OfflineAuditSession.SampleKey key;
-            try { key=OfflineAuditSession.fingerprint(f.pixels,f.width,f.height); }
-            catch (RuntimeException e) { key=null; }
-            final OfflineAuditSession.SampleKey sample=key;
+            final OfflineAuditSession.SampleKey sample=f.sample;
             String message;
             switch (result.state) {
                 case OBSERVED_SINGLE_CANDIDATE: message="静态图片在所选区域内的唯一候选："+result.scene+"。需人工核对，不代表真实场景或允许执行。"; break;
@@ -285,7 +287,8 @@ public final class ImageMatchActivity extends Activity {
             }
             OfflineSceneRouteDiagnostic.Result route=OfflineSceneRouteDiagnostic.compare(result,expectedCandidates,routeLabels);
             String routeMessage;
-            switch (route.state) {
+            if (sourceOverlap) routeMessage="图片疑似某模板的来源图，不关联路线、不计入验证统计。";
+            else switch (route.state) {
                 case MANUAL_CANDIDATE: routeMessage="静态图对应的待核对路线候选："+route.route+"；不自动切换或执行。"; break;
                 case INCOMPLETE_LABEL_SET: routeMessage="模板名称未覆盖全部路线出生点或含多余名称，未关联路线。"; break;
                 case AMBIGUOUS_ROUTE: routeMessage="该出生点对应多条路线，未选择路线。"; break;
@@ -295,6 +298,10 @@ public final class ImageMatchActivity extends Activity {
             final String text=message+" "+routeMessage+" 仅限手选静态图和加载时快照，不能证明实机识别。";
             runOnUiThread(() -> { if (!destroyed) {
                 try {
+                    if (sourceOverlap) {
+                        expectedScene.setSelection(0); status.setText(text+" 请选择与模板来源不同的独立图片；仍需人工确认样本独立。");
+                        busy(false); return;
+                    }
                     OfflineAuditSession.Record recorded=audit.record(expectedCandidates,expected,result.state,result.scene,config,sample);
                     renderAudit(); expectedScene.setSelection(0);
                     String auditMessage=recorded==OfflineAuditSession.Record.DUPLICATE ? " 疑似重复图片，未重复计入统计；如需更正标注可先清空统计。" :
