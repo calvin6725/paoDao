@@ -400,3 +400,13 @@ test('route stage review is text-only and does not grant execution',()=>{
  assert.match(ui,/RouteStageReview\.review\(suiteActions,stages\.getText\(\)\.toString\(\)\)/);
  assert.match(ui,/仅审阅文字，不证明动作、路线或撤离有效/);
 });
+test('stage draft is route-snapshot bound and explicitly saved locally',()=>{
+ const draft=read('java/com/paodao/safeprobe/RouteStageDraft.java');
+ const ui=read('java/com/paodao/safeprobe/OfflineRunRehearsalActivity.java');
+ assert.match(draft,/!boundArchive\.equals\(currentArchive\)/);
+ assert.match(draft,/!actions\.equals\(route\.get\(4\)\)/);
+ assert.match(ui,/RouteStageDraft\.validate\(expected,current\.archive,current\.actions,captured\)/);
+ assert.match(ui,/putString\("archive",expected\)\.putString\("text",captured\)\.commit\(\)/);
+ assert.match(ui,/保留原数据但不载入/);
+ assert.doesNotMatch(draft,/android\.|ProbeService|dispatchGesture|startActivity/);
+});

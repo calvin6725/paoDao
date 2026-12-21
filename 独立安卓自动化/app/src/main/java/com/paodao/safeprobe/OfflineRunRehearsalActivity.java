@@ -1,6 +1,7 @@
 package com.paodao.safeprobe;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.text.InputFilter;
@@ -17,7 +18,7 @@ import java.util.Collections;
 public final class OfflineRunRehearsalActivity extends Activity {
     private OfflineRouteRehearsal rehearsal;
     private boolean wasPaused;
-    private String suiteActions,suiteCheckpoints,routeName,routeSpawn;
+    private String suiteActions,suiteCheckpoints,routeName,routeSpawn,loadedArchive;
     private Spinner scenario,outcome;
     private EditText before,after,assumedSpawn,stages;
     private TextView stageActions;
@@ -40,11 +41,13 @@ public final class OfflineRunRehearsalActivity extends Activity {
         Button stop=button(root,"停止本次文字演练（不是急停）");
         Button suite=button(root,"运行虚构故障演练（不操作设备）");
         TextView stageNote=new TextView(this);
-        stageNote.setText("路线阶段文字审阅：按下面的动作序号，每步填一行：移动、搜索、其他或撤离。仅检查人工标注的顺序，不识别、不运行；未保存，重新加载会清空。"); root.addView(stageNote);
+        stageNote.setText("路线阶段文字审阅：按动作序号每步填一行：移动、搜索、其他或撤离。可确认后保存一份本机草稿，未保存更改会在重新加载时丢失。只检查文字，不识别或运行。"); root.addView(stageNote);
         stageActions=new TextView(this); root.addView(stageActions);
         stages=new EditText(this); stages.setSingleLine(false); stages.setMinLines(3);
         stages.setHint("每步一行，如：移动\n搜索\n撤离"); stages.setFilters(new InputFilter[]{new InputFilter.LengthFilter(1000)}); root.addView(stages);
         Button reviewStages=button(root,"审阅路线阶段（仅文字）");
+        Button saveStages=button(root,"保存路线阶段草稿");
+        Button deleteStages=button(root,"删除已保存阶段草稿");
         Button reload=button(root,"重新加载已保存路线和检查点");
         status=new TextView(this); root.addView(status);
         advance.setOnClickListener(v -> {
@@ -90,7 +93,16 @@ public final class OfflineRunRehearsalActivity extends Activity {
             }
             render(message+" 仅审阅文字，不证明动作、路线或撤离有效。");
         });
-        reload.setOnClickListener(v -> load());
+        saveStages.setOnClickListener(v -> saveStageDraft());
+        deleteStages.setOnClickListener(v -> new AlertDialog.Builder(this)
+                .setMessage("删除唯一已保存阶段草稿？不会删除路线、动作或当前输入框内容。")
+                .setNegativeButton("取消",null).setPositiveButton("删除",(d,w) -> {
+                    boolean ok=getSharedPreferences("route_stage_draft_v1",MODE_PRIVATE).edit().clear().commit();
+                    render(ok ? "已删除阶段草稿，当前输入框未清空。" : "删除未确认，请重新加载核对。");
+                }).show());
+        reload.setOnClickListener(v -> new AlertDialog.Builder(this)
+                .setMessage("重新加载会停止当前文字演练并丢弃未保存输入，继续吗？")
+                .setNegativeButton("取消",null).setPositiveButton("重新加载",(d,w) -> load()).show());
         ScrollView scroll=new ScrollView(this); scroll.addView(root); setContentView(scroll); load();
     }
     private ArrayAdapter<String> adapter(String[] values) {
@@ -107,8 +119,43 @@ public final class OfflineRunRehearsalActivity extends Activity {
         return selected < 0 || selected >= SimulationScenario.Kind.values().length ? null : SimulationScenario.create(SimulationScenario.Kind.values()[selected]);
     }
     private boolean ready() { if (rehearsal!=null) return true; status.setText("未加载有效路线和检查点。"); return false; }
+    private void saveStageDraft() {
+        if (!ready()) return;
+        final String captured=stages.getText().toString();
+        final String expected=loadedArchive;
+        final RouteStageReview.Result result;
+        try {
+            SavedRouteContext current=SavedRouteContext.read(this);
+            result=RouteStageDraft.validate(expected,current.archive,current.actions,captured);
+        } catch (IllegalArgumentException e) { render("未保存：路线已变化或阶段数量、标签无效，请重新核对。"); return; }
+        String warning=result.status==RouteStageReview.Status.EXIT_MISSING ? "未标注撤离；" :
+                result.status==RouteStageReview.Status.NON_EXIT_AFTER_EXIT ? "撤离后仍有其他阶段；" : "";
+        new AlertDialog.Builder(this).setMessage(warning+"保存会覆盖本机唯一的阶段草稿（即使它属于另一条路线）。仅保存人工文字，不验证路线；路线备份不含它。")
+                .setNegativeButton("取消",null).setPositiveButton("确认保存",(d,w) -> {
+                    if (!captured.equals(stages.getText().toString()) || !expected.equals(loadedArchive)) {
+                        render("输入或已加载路线已变化，未保存，请重新核对。"); return;
+                    }
+                    try {
+                        SavedRouteContext current=SavedRouteContext.read(this);
+                        RouteStageDraft.validate(expected,current.archive,current.actions,captured);
+                        boolean ok=getSharedPreferences("route_stage_draft_v1",MODE_PRIVATE).edit()
+                                .putString("archive",expected).putString("text",captured).commit();
+                        render(ok ? "已保存阶段草稿；仅作文字审阅。" : "保存未确认，请重新加载核对。");
+                    } catch (IllegalArgumentException e) { render("保存前路线或输入已失效，未写入。"); }
+                }).show();
+    }
+    private String restoreStageDraft(String archive,String actions) {
+        SharedPreferences saved=getSharedPreferences("route_stage_draft_v1",MODE_PRIVATE);
+        if (!saved.contains("archive") && !saved.contains("text")) return "尚无已保存阶段草稿。";
+        try {
+            String stored=saved.getString("archive",""); String text=saved.getString("text","");
+            RouteStageReview.Result result=RouteStageDraft.validate(stored,archive,actions,text);
+            stages.setText(text);
+            return "已载入阶段草稿（审阅状态："+result.status+"），仍需人工核对。";
+        } catch (RuntimeException e) { return "旧阶段草稿属于其他路线或数据无效，保留原数据但不载入；请人工核对。"; }
+    }
     private void load() {
-        if (rehearsal!=null) rehearsal.stop(); rehearsal=null; suiteActions=null; suiteCheckpoints=null; routeName=null; routeSpawn=null;
+        if (rehearsal!=null) rehearsal.stop(); rehearsal=null; suiteActions=null; suiteCheckpoints=null; routeName=null; routeSpawn=null; loadedArchive=null;
         stages.setText(""); stageActions.setText("未加载路线动作。");
         try {
             SavedRouteContext route=SavedRouteContext.read(this);
@@ -117,11 +164,11 @@ public final class OfflineRunRehearsalActivity extends Activity {
             CheckpointPlan.load(saved.getString("archive",""),route.archive,text,route.actions);
             RouteArchive archive=RouteArchive.decode(route.archive);
             rehearsal=new OfflineRouteRehearsal(route.actions,text); suiteActions=route.actions; suiteCheckpoints=text;
-            routeName=archive.get(0); routeSpawn=archive.get(1); assumedSpawn.setText(""); before.setText(""); after.setText(""); scenario.setSelection(0); outcome.setSelection(0);
+            loadedArchive=route.archive; routeName=archive.get(0); routeSpawn=archive.get(1); assumedSpawn.setText(""); before.setText(""); after.setText(""); scenario.setSelection(0); outcome.setSelection(0);
             CompiledPlan plan=CompiledPlan.compile(route.actions); StringBuilder actionList=new StringBuilder("已加载的动作（仅文字）：");
             for (int i=0;i<plan.size();i++) actionList.append("\n").append(i+1).append(". ").append(plan.action(i).source);
             stageActions.setText(actionList.toString());
-            render("已加载已保存路线和检查点。所有状态均为人工假设。");
+            render("已加载已保存路线和检查点。"+restoreStageDraft(loadedArchive,suiteActions)+" 所有状态均为人工假设。");
         } catch (IllegalArgumentException e) { detail.setText("没有可用演练。"); status.setText("无法加载：请保存并核对路线绑定、设备配置和逐步检查点。"); }
     }
     private void render(String message) {
