@@ -70,6 +70,13 @@ public final class LiveCaptureSession {
         if (token!=id || !active || !claimed || metrics==null || state==null) return false;
         metrics.result(state,candidate); return true;
     }
+    /** Record classification and timing atomically; never receives the captured image pixels. */
+    public synchronized boolean frameResult(long token,FrameRecognition.Result result,long captureMs) {
+        if (token!=id || !active || !claimed || metrics==null || result==null || result.state==null) return false;
+        metrics.result(result.state,result.candidate);
+        metrics.timing(captureMs,result.stable);
+        return true;
+    }
     /** Explicitly discard the historical text when leaving the diagnostic page. */
     public synchronized void clearHistory(long token) {
         if (token==id) { lastStableScene=null; lastStableObservedMs=-1; lastComparison=null; lastComparisonMs=-1; metrics=null; }

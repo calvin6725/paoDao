@@ -129,7 +129,7 @@ public final class LiveCaptureService extends Service {
             int[] pixels=CapturePixels.decode(planes[0].getBuffer(),image.getWidth(),image.getHeight(),planes[0].getPixelStride(),planes[0].getRowStride());
             image.close(); image=null;
             FrameRecognition.Result r=recognition.accept(++frameId,stamp/1000000L,pixels,config.width,config.height,false);
-            LiveCaptureSession.INSTANCE.frameResult(session,r.state,r.candidate);
+            LiveCaptureSession.INSTANCE.frameResult(session,r,stamp/1000000L);
             if (r.state==FrameRecognition.State.CLOCK_FAILED) { finish("采集时钟异常，已停止。"); return; }
             worker.removeCallbacks(noFrames); worker.postDelayed(noFrames,8000);
             String text;

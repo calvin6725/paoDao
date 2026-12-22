@@ -669,7 +669,7 @@ test('live preview exposes only in-memory aggregate diagnostics, not actions or 
  const service=read('java/com/paodao/safeprobe/LiveCaptureService.java');
  const activity=read('java/com/paodao/safeprobe/LiveCaptureActivity.java');
  assert.match(service,/frameEvent\(session,LiveCaptureMetrics\.Event\.BAD_TIMESTAMP\)/);
- assert.match(service,/frameResult\(session,r\.state,r\.candidate\)/);
+ assert.match(service,/frameResult\(session,r,stamp\/1000000L\)/);
  assert.match(activity,/LiveCaptureMetrics\.text\(s\.metrics\)/);
  assert.match(session,/lastComparison=text/);
  assert.match(metrics,/不证明画面正确、帧独立或识别准确/);
