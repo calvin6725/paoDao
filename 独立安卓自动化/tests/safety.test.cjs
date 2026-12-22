@@ -663,3 +663,15 @@ test('live recognition rejects excessive candidate work before requesting consen
  assert.match(activity,/checkedWork\(frame\.width,frame\.height,specs\)/);
  assert.ok(activity.indexOf('checkedWork(frame.width,frame.height,specs)') < activity.indexOf('LiveCaptureSession.INSTANCE.create'));
 });
+test('live preview exposes only in-memory aggregate diagnostics, not actions or stored frames',()=>{
+ const metrics=read('java/com/paodao/safeprobe/LiveCaptureMetrics.java');
+ const session=read('java/com/paodao/safeprobe/LiveCaptureSession.java');
+ const service=read('java/com/paodao/safeprobe/LiveCaptureService.java');
+ const activity=read('java/com/paodao/safeprobe/LiveCaptureActivity.java');
+ assert.match(service,/frameEvent\(session,LiveCaptureMetrics\.Event\.BAD_TIMESTAMP\)/);
+ assert.match(service,/frameResult\(session,r\.state,r\.candidate\)/);
+ assert.match(activity,/LiveCaptureMetrics\.text\(s\.metrics\)/);
+ assert.match(session,/lastComparison=text/);
+ assert.match(metrics,/不证明画面正确、帧独立或识别准确/);
+ for (const s of [metrics,session,service,activity]) assert.doesNotMatch(s,/dispatchGesture|ProbeService|RunCoordinator|java\.net|openFileOutput/);
+});

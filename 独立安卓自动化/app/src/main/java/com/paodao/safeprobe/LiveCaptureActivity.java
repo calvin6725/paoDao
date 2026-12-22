@@ -10,19 +10,21 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.widget.Button;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 /** Consent and status only; recognition and capture do not dispatch gestures. */
 public final class LiveCaptureActivity extends Activity {
     private static final int CONSENT=703;
     private final Handler handler=new Handler(Looper.getMainLooper());
-    private long session=-1; private TextView status,history; private boolean requesting,started;
+    private long session=-1; private TextView status,history,diagnostics; private boolean requesting,started;
     private final Runnable refresh=new Runnable() { @Override public void run() {
         if (status!=null) {
             LiveCaptureSession.Status s=LiveCaptureSession.INSTANCE.status(session);
             long age=SystemClock.elapsedRealtime()-s.updatedMs;
             status.setText(s.message+(s.active && age>1000 ? "（结果超过1秒未更新，不可视为当前画面）" : ""));
             if (history!=null) history.setText(LiveCaptureSession.historyText(s,SystemClock.elapsedRealtime()));
+            if (diagnostics!=null) diagnostics.setText(LiveCaptureSession.lastComparisonText(s,SystemClock.elapsedRealtime())+"\n"+LiveCaptureMetrics.text(s.metrics));
             handler.postDelayed(this,500);
         }
     }};
@@ -36,7 +38,9 @@ public final class LiveCaptureActivity extends Activity {
         Button start=new Button(this); start.setText("请求系统授权并开始实时识别"); root.addView(start);
         Button stop=new Button(this); stop.setText("停止实时采集"); root.addView(stop);
         status=new TextView(this); root.addView(status);
-        history=new TextView(this); root.addView(history); setContentView(root);
+        history=new TextView(this); root.addView(history);
+        diagnostics=new TextView(this); root.addView(diagnostics);
+        ScrollView scroll=new ScrollView(this); scroll.addView(root); setContentView(scroll);
         start.setOnClickListener(v -> {
             if (requesting || started || !LiveCaptureSession.INSTANCE.valid(session)) { status.setText("会话不可用，请返回图片诊断重新准备。"); return; }
             new AlertDialog.Builder(this).setTitle("确认共享屏幕")
@@ -62,7 +66,9 @@ public final class LiveCaptureActivity extends Activity {
         LiveCaptureSession.INSTANCE.stop(session,message,SystemClock.elapsedRealtime());
         stopService(new Intent(this,LiveCaptureService.class));
         if (status!=null) status.setText(message);
-        if (history!=null) history.setText(LiveCaptureSession.historyText(LiveCaptureSession.INSTANCE.status(session),SystemClock.elapsedRealtime()));
+        LiveCaptureSession.Status s=LiveCaptureSession.INSTANCE.status(session);
+        if (history!=null) history.setText(LiveCaptureSession.historyText(s,SystemClock.elapsedRealtime()));
+        if (diagnostics!=null) diagnostics.setText(LiveCaptureSession.lastComparisonText(s,SystemClock.elapsedRealtime())+"\n"+LiveCaptureMetrics.text(s.metrics));
     }
     @Override protected void onResume() { super.onResume(); handler.removeCallbacks(refresh); handler.post(refresh); }
     @Override protected void onPause() { handler.removeCallbacks(refresh); super.onPause(); }

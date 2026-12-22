@@ -17,21 +17,27 @@ public final class LiveCaptureSession {
         public final boolean active; public final String message; public final long updatedMs;
         /** Most recent historical stable result from this session, not the current scene. */
         public final String lastStableScene; public final long lastStableObservedMs;
-        private Status(boolean active,String message,long updatedMs,String scene,long observedMs) {
+        public final String lastComparison; public final long lastComparisonMs;
+        public final LiveCaptureMetrics.Snapshot metrics;
+        private Status(boolean active,String message,long updatedMs,String scene,long observedMs,
+                       String comparison,long comparisonMs,LiveCaptureMetrics.Snapshot metrics) {
             this.active=active; this.message=message; this.updatedMs=updatedMs;
             this.lastStableScene=scene; this.lastStableObservedMs=observedMs;
+            this.lastComparison=comparison; this.lastComparisonMs=comparisonMs; this.metrics=metrics;
         }
     }
     private long sequence,id=-1,updatedMs; private boolean active,claimed;
     private String message="没有实时采集任务。"; private Config config;
-    private String lastStableScene; private long lastStableObservedMs=-1;
+    private String lastStableScene,lastComparison; private long lastStableObservedMs=-1,lastComparisonMs=-1;
+    private LiveCaptureMetrics metrics;
     public synchronized long create(int width,int height,List<OfflineSceneScanner.Candidate> candidates,long now) {
         if (active) throw new IllegalStateException("已有实时采集任务，请先停止");
         if (now<0 || width<1 || height<1 || width>4096 || height>4096 || (long)width*height>2000000 || candidates==null || candidates.isEmpty() || candidates.size()>32 || candidates.contains(null))
             throw new IllegalArgumentException("实时识别配置无效");
         if (sequence==Long.MAX_VALUE) throw new IllegalStateException("会话编号已用尽");
         id=++sequence; config=new Config(width,height,candidates); active=true; claimed=false; updatedMs=now;
-        lastStableScene=null; lastStableObservedMs=-1;
+        lastStableScene=null; lastStableObservedMs=-1; lastComparison=null; lastComparisonMs=-1;
+        metrics=new LiveCaptureMetrics();
         message="已准备模板；尚未授权或采集。"; return id;
     }
     /** A system consent can start at most one service for the current session. */
@@ -53,11 +59,20 @@ public final class LiveCaptureSession {
             for (int i=0;i<stableScene.length();i++) if (Character.isISOControl(stableScene.charAt(i))) return false;
             lastStableScene=stableScene; lastStableObservedMs=now;
         }
-        message=text; updatedMs=now; return true;
+        message=text; updatedMs=now; lastComparison=text; lastComparisonMs=now; return true;
+    }
+    /** Session-scoped metadata only; ignores late callbacks and never receives image pixels. */
+    public synchronized boolean frameEvent(long token,LiveCaptureMetrics.Event event) {
+        if (token!=id || !active || !claimed || metrics==null || event==null) return false;
+        metrics.event(event); return true;
+    }
+    public synchronized boolean frameResult(long token,FrameRecognition.State state,SceneCandidatePreview.State candidate) {
+        if (token!=id || !active || !claimed || metrics==null || state==null) return false;
+        metrics.result(state,candidate); return true;
     }
     /** Explicitly discard the historical text when leaving the diagnostic page. */
     public synchronized void clearHistory(long token) {
-        if (token==id) { lastStableScene=null; lastStableObservedMs=-1; }
+        if (token==id) { lastStableScene=null; lastStableObservedMs=-1; lastComparison=null; lastComparisonMs=-1; metrics=null; }
     }
     /** Status survives stopping for this in-memory session only, until cleared or a new session is created. */
     public synchronized void stop(long token,String why,long now) {
@@ -65,8 +80,14 @@ public final class LiveCaptureSession {
         active=false; config=null; message=why; updatedMs=Math.max(now,updatedMs);
     }
     public synchronized Status status(long token) {
-        return token==id ? new Status(active,message,updatedMs,lastStableScene,lastStableObservedMs)
-                : new Status(false,"会话已失效；请返回图片诊断重新准备模板。",0,null,-1);
+        return token==id ? new Status(active,message,updatedMs,lastStableScene,lastStableObservedMs,
+                                      lastComparison,lastComparisonMs,metrics==null ? null : metrics.snapshot())
+                : new Status(false,"会话已失效；请返回图片诊断重新准备模板。",0,null,-1,null,-1,null);
+    }
+    public static String lastComparisonText(Status status,long now) {
+        if (status==null || status.lastComparison==null) return "本次最近比较：无。";
+        String age=now<status.lastComparisonMs ? "时间不可用" : "约"+((now-status.lastComparisonMs)/1000)+"秒前";
+        return "本次最近比较（"+age+"，历史结果）："+status.lastComparison;
     }
     /** Pure presentation, used for display only. A historical match never authorizes an action. */
     public static String historyText(Status status,long now) {
