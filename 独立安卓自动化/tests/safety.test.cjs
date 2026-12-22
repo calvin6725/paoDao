@@ -655,3 +655,11 @@ test('live recognition history remains text-only and is not used to dispatch',()
  assert.match(service,/publishRecognition/);
  for (const c of [session,activity,service]) assert.doesNotMatch(c,/dispatchGesture|ProbeService|RunCoordinator|java\.net|openFileOutput/);
 });
+test('live recognition rejects excessive candidate work before requesting consent',()=>{
+ const scanner=read('java/com/paodao/safeprobe/OfflineSceneScanner.java');
+ const activity=read('java/com/paodao/safeprobe/ImageMatchActivity.java');
+ assert.match(scanner,/checkedWork\(width,height,specs\)/);
+ assert.match(scanner,/计算量超限/);
+ assert.match(activity,/checkedWork\(frame\.width,frame\.height,specs\)/);
+ assert.ok(activity.indexOf('checkedWork(frame.width,frame.height,specs)') < activity.indexOf('LiveCaptureSession.INSTANCE.create'));
+});

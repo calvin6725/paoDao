@@ -39,6 +39,23 @@ public final class OfflineSceneScanner {
         for (int i=0;i<name.length();i++) if (Character.isISOControl(name.charAt(i))) return false;
         return true;
     }
+    /** Validate the complete configuration and return its worst-case comparison work.
+     * This is a preflight only; it does not validate frame pixels, provenance, freshness or accuracy. */
+    public static long checkedWork(int width,int height,List<Candidate> candidates) {
+        if (width<1 || height<1 || width>4096 || height>4096 || (long)width*height>2_000_000 ||
+                candidates==null || candidates.isEmpty() || candidates.size()>32) throw new IllegalArgumentException("画面或候选配置无效");
+        Set<String> names=new HashSet<>(); long work=0;
+        for (Candidate c:candidates) {
+            if (c==null || !validName(c.name) || !validName(c.scene) || !names.add(c.name) || c.left<0 || c.top<0 || c.right>width || c.bottom>height ||
+                    c.left>=c.right || c.top>=c.bottom || c.width>c.right-c.left || c.height>c.bottom-c.top ||
+                    c.threshold<0 || c.threshold>10000 || c.margin<0 || c.margin>10000) throw new IllegalArgumentException("候选模板或搜索区域无效");
+            long positions=(long)(c.right-c.left-c.width+1)*(c.bottom-c.top-c.height+1);
+            long pixels=(long)c.width*c.height;
+            if (positions>(MAX_TOTAL_WORK-work)/pixels) throw new IllegalArgumentException("候选搜索计算量超限，请缩小搜索区域或模板");
+            work+=positions*pixels;
+        }
+        return work;
+    }
     /** Caller supplies immutable inputs during snapshot and a single monotonic capture clock. */
     public static Result scan(int[] frame, int width, int height, long capturedAt, long maxAgeMs,
                               List<Candidate> candidates, Clock clock) {
@@ -50,16 +67,7 @@ public final class OfflineSceneScanner {
             long start=clock.nowMs();
             if (start < capturedAt || start-capturedAt > maxAgeMs) return invalid();
             List<Candidate> specs=new ArrayList<>(candidates);
-            Set<String> names=new HashSet<>(); long work=0;
-            for (Candidate c : specs) {
-                if (c == null || !validName(c.name) || !validName(c.scene) || !names.add(c.name) || c.left < 0 || c.top < 0 || c.right > width || c.bottom > height ||
-                        c.left >= c.right || c.top >= c.bottom || c.width > c.right-c.left || c.height > c.bottom-c.top ||
-                        c.threshold < 0 || c.threshold > 10000 || c.margin < 0 || c.margin > 10000) return invalid();
-                long positions=(long)(c.right-c.left-c.width+1)*(c.bottom-c.top-c.height+1);
-                long pixels=(long)c.width*c.height;
-                if (positions > (MAX_TOTAL_WORK-work)/pixels) return invalid();
-                work += positions*pixels;
-            }
+            checkedWork(width,height,specs);
             int[] image=frame.clone();
             Map<String,TemplateMatcher.Status> grouped=new LinkedHashMap<>();
             long previous=start;

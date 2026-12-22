@@ -67,7 +67,7 @@ public final class OfflineSpawnCheck {
                 if (line.trim().isEmpty() || line.startsWith("#")) continue;
                 String[] p=line.split("\\t",-1);
                 if ((p.length==7 || p.length==11) && p[0].equals("T")) {
-                    if (p[1].equals("<none>")) throw new IllegalArgumentException("<none> 不能用作模板标签");
+                    if (p[1].equals("<none>") || p[1].equals("<unlabeled>")) throw new IllegalArgumentException("保留标签不能用作模板名称");
                     Image image=read(resolve(base,p[2]));
                     ImageCrop.Result crop=ImageCrop.crop(image.pixels,image.width,image.height,p[3],p[4],p[5],p[6]);
                     // Seven columns preserve fixed-position behavior. An explicit search rectangle
@@ -82,24 +82,31 @@ public final class OfflineSpawnCheck {
             }
             if (bank.size()==0 || validation.isEmpty()) throw new IllegalArgumentException("至少需要一张模板来源图和一张验证图");
             Set<String> names=new HashSet<>(bank.names());
-            for (Item item:validation) if (!item.label.equals("<none>") && !names.contains(item.label))
+            for (Item item:validation) if (!item.label.equals("<none>") && !item.label.equals("<unlabeled>") && !names.contains(item.label))
                 throw new IllegalArgumentException("验证标签不在候选中；负样本请标为<none>");
             OfflineAuditSession audit=new OfflineAuditSession();
-            int overlap=0,duplicate=0; Set<OfflineAuditSession.SampleKey> seen=new HashSet<>();
+            int overlap=0,duplicate=0,unlabeled=0,ordinal=0; Set<OfflineAuditSession.SampleKey> seen=new HashSet<>();
             out.println("离线指定区域实验：各搜索区域外未比较；结果仅供人工核对，不控制设备。");
             for (Item item:validation) {
+                ordinal++;
                 Image image=read(item.path);
                 if (bank.usesSource(image.fingerprint)) { overlap++; out.println("跳过：疑似模板来源图"); continue; }
                 if (!seen.add(image.fingerprint)) { duplicate++; out.println("跳过：疑似重复验证图"); continue; }
                 List<OfflineSceneScanner.Candidate> candidates=bank.candidates("","","","",args[1],image.width,image.height);
                 long now=System.nanoTime()/1000000L;
                 OfflineSceneScanner.Result result=OfflineSceneScanner.scan(image.pixels,image.width,image.height,now,5000,candidates,()->System.nanoTime()/1000000L);
+                if (item.label.equals("<unlabeled>")) {
+                    unlabeled++;
+                    out.println("第"+ordinal+"张未标注；结果="+result.state+(result.scene==null ? "" : "；候选="+result.scene)+"；不计入正确/错误统计。");
+                    continue;
+                }
                 OfflineAuditSession.Config settings=new OfflineAuditSession.Config("","","","",args[1],image.width,image.height);
                 String expected=item.label.equals("<none>") ? null : item.label;
                 audit.record(names,expected,result.state,result.scene,settings,image.fingerprint);
                 out.println("人工标注="+item.label+"；结果="+result.state+(result.scene==null ? "" : "；候选="+result.scene));
             }
             out.println("计数：已记录="+audit.total()+"，来源重叠跳过="+overlap+"，重复跳过="+duplicate
+                    +"，未标注仅观察="+unlabeled
                     +"，正确场景="+audit.count(RecognitionAudit.Verdict.CORRECT_SCENE)
                     +"，正确排除="+audit.count(RecognitionAudit.Verdict.CORRECT_NONE)
                     +"，误报="+audit.count(RecognitionAudit.Verdict.FALSE_POSITIVE)
