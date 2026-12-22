@@ -612,3 +612,17 @@ test('single-frame candidate preview returns no action and capture handoff prese
  assert.match(core,/State\.SOURCE_OVERLAP/);
  assert.doesNotMatch(core,/android\.|dispatchGesture|ProbeService|MediaProjection|startService/);
 });
+test('future run coordination remains pure and has no device, capture or input adapter',()=>{
+ const files=['SceneStability.java','RunStepEvidenceGate.java','RunPlan.java','RunCoordinator.java'];
+ for (const f of files) {
+   const code=read('java/com/paodao/safeprobe/'+f);
+   assert.doesNotMatch(code,/import android\.|dispatchGesture|ProbeService|MediaProjection|startService|java\.net\./);
+ }
+ const coordinator=read('java/com/paodao/safeprobe/RunCoordinator.java');
+ const gate=read('java/com/paodao/safeprobe/RunStepEvidenceGate.java');
+ assert.match(coordinator,/SEARCH_EMPTY && pickupFollows/);
+ assert.match(coordinator,/FOUND_WITHOUT_PICKUP_POLICY/);
+ assert.match(gate,/UNCERTAIN|UNCERTAINTY/);
+ assert.match(gate,/after\.firstCapturedMs<=callbackTime/);
+ assert.match(gate,/EXIT_PROGRESS\) return false/);
+});
