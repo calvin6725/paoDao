@@ -114,16 +114,22 @@ public final class LiveCaptureService extends Service {
         try {
             if (!LiveCaptureSession.INSTANCE.valid(session)) { finish("采集已取消。"); return; }
             image=source.acquireLatestImage(); if (image==null) return;
+            LiveCaptureSession.INSTANCE.frameEvent(session,LiveCaptureMetrics.Event.ACQUIRED);
             long now=System.nanoTime(), stamp=image.getTimestamp();
-            if (stamp<=0 || now<stamp || now-stamp>1000000000L) return;
+            if (stamp<=0 || now<stamp || now-stamp>1000000000L) {
+                LiveCaptureSession.INSTANCE.frameEvent(session,LiveCaptureMetrics.Event.BAD_TIMESTAMP); return;
+            }
             long ms=now/1000000L;
-            if (lastProcessed>=0 && ms-lastProcessed<500) return;
+            if (lastProcessed>=0 && ms-lastProcessed<500) {
+                LiveCaptureSession.INSTANCE.frameEvent(session,LiveCaptureMetrics.Event.THROTTLED); return;
+            }
             lastProcessed=ms;
             if (image.getWidth()!=config.width || image.getHeight()!=config.height) { finish("画面尺寸已变化，采集已停止。"); return; }
             Image.Plane[] planes=image.getPlanes(); if (planes.length!=1) throw new IllegalStateException("pixel format");
             int[] pixels=CapturePixels.decode(planes[0].getBuffer(),image.getWidth(),image.getHeight(),planes[0].getPixelStride(),planes[0].getRowStride());
             image.close(); image=null;
             FrameRecognition.Result r=recognition.accept(++frameId,stamp/1000000L,pixels,config.width,config.height,false);
+            LiveCaptureSession.INSTANCE.frameResult(session,r.state,r.candidate);
             if (r.state==FrameRecognition.State.CLOCK_FAILED) { finish("采集时钟异常，已停止。"); return; }
             worker.removeCallbacks(noFrames); worker.postDelayed(noFrames,8000);
             String text;

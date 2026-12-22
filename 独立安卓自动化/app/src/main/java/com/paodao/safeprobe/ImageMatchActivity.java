@@ -142,10 +142,15 @@ public final class ImageMatchActivity extends Activity {
         try {
             List<OfflineSceneScanner.Candidate> specs=bank.candidates(left.getText().toString(),top.getText().toString(),right.getText().toString(),bottom.getText().toString(),
                     threshold.getText().toString(),frame.width,frame.height);
+            OfflineSceneScanner.checkedWork(frame.width,frame.height,specs);
             long token=LiveCaptureSession.INSTANCE.create(frame.width,frame.height,specs,android.os.SystemClock.elapsedRealtime());
             try { startActivity(new Intent(this,LiveCaptureActivity.class).putExtra("live_session",token)); }
             catch (RuntimeException ex) { LiveCaptureSession.INSTANCE.stop(token,"页面无法打开。",android.os.SystemClock.elapsedRealtime()); throw ex; }
-        } catch (RuntimeException error) { status.setText("无法准备实时识别："+error.getMessage()); }
+        } catch (RuntimeException error) {
+            String message="无法准备实时识别："+error.getMessage();
+            status.setText(message);
+            new AlertDialog.Builder(this).setTitle("尚未开始实时采集").setMessage(message).setPositiveButton("知道了",null).show();
+        }
     }
     /** Takes the one-use frame only after the user explicitly returns it from the capture page. */
     private void acceptCapture(long id,boolean autoPreview) {

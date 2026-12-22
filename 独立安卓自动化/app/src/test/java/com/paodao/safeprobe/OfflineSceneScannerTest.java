@@ -64,4 +64,15 @@ public class OfflineSceneScannerTest {
         OfflineSceneScanner.Candidate expensive=new OfflineSceneScanner.Candidate("large",template,10,10,0,0,1000,1000,10000,0);
         assertEquals(OfflineSceneScanner.State.INVALID_OR_EXPIRED,OfflineSceneScanner.scan(large,1000,1000,100,100,Collections.singletonList(expensive),()->110).state);
     }
+    @Test public void preflightCountsSameBudgetAsActualScannerAcrossAllTemplates() {
+        OfflineSceneScanner.Candidate one=new OfflineSceneScanner.Candidate("one",new int[100],10,10,0,0,20,20,9000,100);
+        assertEquals(12100,OfflineSceneScanner.checkedWork(20,20,Collections.singletonList(one)));
+        OfflineSceneScanner.Candidate other=new OfflineSceneScanner.Candidate("other",new int[100],10,10,0,0,20,20,9000,100);
+        assertEquals(24200,OfflineSceneScanner.checkedWork(20,20,Arrays.asList(one,other)));
+        OfflineSceneScanner.Candidate huge=new OfflineSceneScanner.Candidate("large",new int[100],10,10,0,0,1000,1000,9000,100);
+        try { OfflineSceneScanner.checkedWork(1000,1000,Collections.singletonList(huge)); fail(); }
+        catch (IllegalArgumentException expected) { assertTrue(expected.getMessage().contains("计算量超限")); }
+        try { OfflineSceneScanner.checkedWork(20,20,Arrays.asList(one,one)); fail(); }
+        catch (IllegalArgumentException expected) { assertTrue(expected.getMessage().contains("无效")); }
+    }
 }

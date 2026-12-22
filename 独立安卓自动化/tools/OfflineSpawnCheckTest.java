@@ -65,4 +65,18 @@ public class OfflineSpawnCheckTest {
         assertTrue(out.toString("UTF-8").contains("INVALID_OR_EXPIRED"));
         assertTrue(out.toString("UTF-8").contains("漏报=0，未判定=1"));
     }
+    @Test public void unlabeledImagesReportObservationsButNeverAffectAccuracyCounts() throws Exception {
+        image("source.png",2,2,0xffffff,0); image("unknown.png",2,2,0xffffff,0xff0000);
+        image("negative.png",2,2,0,0x00ff00);
+        Path cfg=config("T\tA\tsource.png\t0\t0\t1\t1\nV\t<unlabeled>\tunknown.png\nV\t<none>\tnegative.png\n");
+        ByteArrayOutputStream out=new ByteArrayOutputStream(),err=new ByteArrayOutputStream();
+        assertEquals(0,OfflineSpawnCheck.run(new String[]{cfg.toString(),"100"},new PrintStream(out),new PrintStream(err)));
+        String text=out.toString("UTF-8");
+        assertTrue(text.contains("第1张未标注；结果=OBSERVED_SINGLE_CANDIDATE；候选=A"));
+        assertTrue(text.contains("不计入正确/错误统计"));
+        assertTrue(text.contains("已记录=1，来源重叠跳过=0，重复跳过=0，未标注仅观察=1"));
+        assertTrue(text.contains("正确场景=0，正确排除=1"));
+        cfg=config("T\t<unlabeled>\tsource.png\t0\t0\t1\t1\nV\tA\tunknown.png\n");
+        assertEquals(2,OfflineSpawnCheck.run(new String[]{cfg.toString(),"100"},new PrintStream(out),new PrintStream(err)));
+    }
 }
