@@ -21,6 +21,11 @@ public final class ProbeService extends AccessibilityService {
     @Override public void onInterrupt() { gate.lock(); }
     @Override public void onDestroy() { if (instance == this) instance = null; gate.lock(); super.onDestroy(); }
     static boolean available() { return instance != null && !instance.gate.locked(); }
+    /** Diagnostic snapshot only: it cannot prove system touch release or predict future dispatch. */
+    static ProbeGateSnapshot gateSnapshot() {
+        ProbeService service=instance;
+        return ProbeGateSnapshot.observe(service==null ? null : service.gate);
+    }
     static boolean isBusy() { return instance != null && instance.gate.busy(); }
     static boolean isLocked() { return instance != null && instance.gate.locked(); }
     static void activityPaused() { if (instance != null && instance.gate.busy()) instance.gate.lock(); }

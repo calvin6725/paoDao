@@ -544,3 +544,13 @@ test('route notes preview is manual and does not save or generate actions',()=>{
  assert.match(ui,/original\.equals\(steps\.getText\(\)\.toString\(\)\)/);
  assert.doesNotMatch(d,/android\.|ProbeService|dispatchGesture|startActivity/);
 });
+test('gate trace distinguishes lock application and diagnostic snapshots without adding control',()=>{
+ const s=read('java/com/paodao/safeprobe/ProbeService.java');
+ const a=read('java/com/paodao/safeprobe/MainActivity.java');
+ const g=read('java/com/paodao/safeprobe/ProbeGateSnapshot.java');
+ assert.match(s,/ProbeGateSnapshot\.observe\(service==null \? null : service\.gate\)/);
+ assert.match(a,/LOCK_APPLIED_TO_INSTANCE : TouchTrace\.Kind\.LOCK_NO_INSTANCE/);
+ assert.match(a,/GATE 是请求时进程内状态快照，不证明之后状态或系统触点/);
+ assert.match(g,/if \(gate==null\) return NO_INSTANCE/);
+ assert.doesNotMatch(g,/android\.|dispatchGesture|startActivity|\.lock\(\)/);
+});
