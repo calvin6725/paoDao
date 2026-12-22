@@ -645,3 +645,13 @@ test('live capture is bounded, consent-gated and isolated from input dispatch',(
  assert.match(s,/acquireLatestImage/); assert.match(s,/FrameRecognition/); assert.match(s,/projection\.stop\(\)/);
  for (const code of [a,s,h]) assert.doesNotMatch(code,/dispatchGesture|ProbeService|RunCoordinator|java\.net|openFileOutput/);
 });
+test('live recognition history remains text-only and is not used to dispatch',()=>{
+ const session=read('java/com/paodao/safeprobe/LiveCaptureSession.java');
+ const activity=read('java/com/paodao/safeprobe/LiveCaptureActivity.java');
+ const service=read('java/com/paodao/safeprobe/LiveCaptureService.java');
+ assert.match(session,/lastStableScene/); assert.match(session,/不代表当前画面或识别正确/);
+ assert.match(activity,/historyText/); assert.match(activity,/clearHistory/);
+ assert.match(service,/State\.STABLE.*r\.stable\.scene/);
+ assert.match(service,/publishRecognition/);
+ for (const c of [session,activity,service]) assert.doesNotMatch(c,/dispatchGesture|ProbeService|RunCoordinator|java\.net|openFileOutput/);
+});
