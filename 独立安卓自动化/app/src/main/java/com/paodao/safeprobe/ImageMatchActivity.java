@@ -33,7 +33,7 @@ import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** Manual, disposable file diagnostics. No capture, persistence, or gesture dispatch. */
+/** Manual, disposable diagnostics; can receive one explicitly captured in-process frame. */
 public final class ImageMatchActivity extends Activity {
     private static final int FRAME=11, TEMPLATE=12, EXPORT_TEMPLATE=13, MAX_BYTES=8*1024*1024, MAX_PIXELS=2_000_000;
     private static final class Image {
@@ -60,7 +60,7 @@ public final class ImageMatchActivity extends Activity {
         super.onCreate(state);
         LinearLayout root=new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setPadding(24,24,24,24);
         TextView help=new TextView(this);
-        help.setText("离线图片诊断：手动选择一张画面图和一张模板图。仅比较静态图片，不截图、不自动保存图片、不触发动作。请选择可信本地文件，系统文件提供方可能使用网络。图片需不透明；关闭或旋转页面后需重新选择。结果坐标是图片像素，不是设备触控坐标。按文件像素方向读取，不自动旋转；可调阈值仅供实验，不能证明游戏识别可靠。"); root.addView(help);
+        help.setText("离线图片诊断：手动选择一张画面图和一张模板图。本页只比较手选图片或采集页手动传入的单帧，不主动截图、不自动保存图片、不触发动作。请选择可信本地文件，系统文件提供方可能使用网络。图片需不透明；关闭或旋转页面后需重新选择。结果坐标是图片像素，不是设备触控坐标。按文件像素方向读取，不自动旋转；可调阈值仅供实验，不能证明游戏识别可靠。"); root.addView(help);
         chooseFrame=new Button(this); chooseFrame.setText("选择画面图"); root.addView(chooseFrame);
         chooseTemplate=new Button(this); chooseTemplate.setText("选择模板图"); root.addView(chooseTemplate);
         TextView previewHelp=new TextView(this); previewHelp.setText("选择选区用途后在画面中拖动；红框为选择、裁剪或匹配区域，不是设备触控位置。"); root.addView(previewHelp);
@@ -125,6 +125,22 @@ public final class ImageMatchActivity extends Activity {
         clearScenes.setOnClickListener(v -> { bank.clear(); audit.clear(); renderBank(); renderAudit(); status.setText("场景候选和统计已清空。"); });
         scanScenes.setOnClickListener(v -> scanScenes()); renderSelection();
         ScrollView scroll=new ScrollView(this); scroll.addView(root); setContentView(scroll);
+        if (getIntent().hasExtra("capture_session")) {
+            long id=getIntent().getLongExtra("capture_session",-1);
+            CaptureInbox.Frame captured=CaptureInbox.INSTANCE.take(id,SystemClock.elapsedRealtime());
+            if (captured==null) status.setText("采集画面已过期、清除或不可用；未载入。");
+            else {
+                busy(true); status.setText("正在准备单帧诊断画面……");
+                worker.execute(() -> {
+                    OfflineAuditSession.SampleKey key=OfflineAuditSession.fingerprint(captured.pixels,captured.width,captured.height);
+                    Image selected=new Image(captured.pixels,captured.width,captured.height,key,key);
+                    runOnUiThread(() -> { if (!destroyed) {
+                        frame=selected; preview.setImage(selected.pixels,selected.width,selected.height); renderSelection(); busy(false);
+                        status.setText("已载入单次采集画面。它可能已过时或缩放，仅可人工比较，不能代表实时状态，也不允许执行路线。");
+                    } });
+                });
+            }
+        }
     }
     private void choose(int request) {
         try { startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"),request); }
@@ -344,7 +360,7 @@ public final class ImageMatchActivity extends Activity {
                 case IMAGE_UNDECIDED: routeMessage="图片比较未确定唯一场景，未选择路线。"; break;
                 default: routeMessage="路线快照不可用或冲突，未关联路线。";
             }
-            final String text=message+" "+routeMessage+" 仅限手选静态图和加载时快照，不能证明实机识别。";
+            final String text=message+" "+routeMessage+" 仅限手选图片或手动传入的单次采集帧及加载时快照，不能证明实机识别。";
             runOnUiThread(() -> { if (!destroyed) {
                 try {
                     if (sourceOverlap) {

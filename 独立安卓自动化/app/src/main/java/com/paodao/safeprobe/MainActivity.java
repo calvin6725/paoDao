@@ -58,6 +58,8 @@ public final class MainActivity extends Activity {
         Button transfer = new Button(this); transfer.setText("备份或恢复动作方案");
         transfer.setOnClickListener(v -> startActivity(new Intent(this, PlanTransferActivity.class)));
         root.addView(transfer);
+        Button capture = new Button(this); capture.setText("单次屏幕采集诊断（需系统授权）");
+        capture.setOnClickListener(v -> startActivity(new Intent(this, CaptureProbeActivity.class))); root.addView(capture);
         Button imageMatch = new Button(this); imageMatch.setText("离线图片匹配诊断（不执行）");
         imageMatch.setOnClickListener(v -> startActivity(new Intent(this, ImageMatchActivity.class)));
         root.addView(imageMatch);

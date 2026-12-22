@@ -5,9 +5,10 @@ const fs=require('node:fs');
 const path=require('node:path');
 const root=path.join(__dirname,'../app/src/main');
 const read=p=>fs.readFileSync(path.join(root,p),'utf8');
-test('manifest does not declare runtime or network permissions',()=>{
+test('manifest permits only explicitly approved foreground screen-capture service permissions',()=>{
  const m=read('AndroidManifest.xml');
- assert.doesNotMatch(m,/<uses-permission\b/);
+ const permissions=[...m.matchAll(/<uses-permission\s+android:name="([^"]+)"/g)].map(x=>x[1]).sort();
+ assert.deepEqual(permissions,['android.permission.FOREGROUND_SERVICE','android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION']);
  assert.match(m,/android:allowBackup="false"/);
  assert.match(m,/android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"/);
 });
@@ -178,7 +179,7 @@ test('offline scan composes matching without capture or gesture execution',()=>{
  assert.match(s,/MAX_TOTAL_WORK/); assert.match(s,/end-capturedAt > maxAgeMs/);
  assert.doesNotMatch(s,/dispatchGesture|MediaProjection|ProbeService|startService|android\./);
 });
-test('manual image diagnostics stays isolated from capture and gestures',()=>{
+test('manual image diagnostics can accept a single in-process frame without starting capture or gestures',()=>{
  const s=read('java/com/paodao/safeprobe/ImageMatchActivity.java');
  const m=read('AndroidManifest.xml');
  assert.match(m,/android:name="\.ImageMatchActivity" android:exported="false"/);
@@ -584,4 +585,18 @@ test('desktop spawn experiment stays local and excludes known template sources',
  assert.match(t,/bank\.usesSource\(image\.fingerprint\)/);
  assert.match(t,/不控制设备/); assert.match(t,/不能代表实际识别率/);
  assert.doesNotMatch(t,/android\.|dispatchGesture|java\.net\.|ProcessBuilder/);
+});
+test('one-shot capture requires explicit system consent, is private, bounded and isolated from gestures',()=>{
+ const m=read('AndroidManifest.xml');
+ const a=read('java/com/paodao/safeprobe/CaptureProbeActivity.java');
+ const s=read('java/com/paodao/safeprobe/OneShotCaptureService.java');
+ const ui=read('java/com/paodao/safeprobe/ImageMatchActivity.java');
+ assert.match(m,/android:name="\.CaptureProbeActivity" android:exported="false"/);
+ assert.match(m,/android:name="\.OneShotCaptureService" android:exported="false" android:foregroundServiceType="mediaProjection"/);
+ assert.match(a,/createScreenCaptureIntent\(\)/); assert.match(a,/result!=RESULT_OK \|\| data==null/);
+ assert.match(s,/registerCallback\(projectionCallback,handler\)/); assert.match(s,/startForeground\(NOTIFICATION,notification,ServiceInfo\.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION\)/);
+ assert.match(s,/postDelayed\(arm,8000\)/); assert.match(s,/postDelayed\(timeout,12000\)/);
+ assert.match(s,/ACTION_CANCEL/); assert.match(s,/projection\.stop\(\)/);
+ assert.match(ui,/CaptureInbox\.INSTANCE\.take\(id,SystemClock\.elapsedRealtime\(\)\)/);
+ assert.doesNotMatch(s+a,/dispatchGesture|ProbeService|java\.net\.|openOutputStream|ACTION_CREATE_DOCUMENT/);
 });
