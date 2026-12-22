@@ -63,6 +63,8 @@ public final class ImageMatchActivity extends Activity {
         help.setText("离线图片诊断：手动选择一张画面图和一张模板图。本页只比较手选图片或采集页手动传入的单帧，不主动截图、不自动保存图片、不触发动作。请选择可信本地文件，系统文件提供方可能使用网络。图片需不透明；关闭或旋转页面后需重新选择。结果坐标是图片像素，不是设备触控坐标。按文件像素方向读取，不自动旋转；可调阈值仅供实验，不能证明游戏识别可靠。"); root.addView(help);
         chooseFrame=new Button(this); chooseFrame.setText("选择画面图"); root.addView(chooseFrame);
         captureFrame=new Button(this); captureFrame.setText("采集单帧并显示候选（需系统授权）"); root.addView(captureFrame);
+        Button live=new Button(this); live.setText("实时采集并显示候选（需模板及系统授权）"); root.addView(live);
+        live.setOnClickListener(v -> startLiveCapture());
         previewCandidate=new Button(this); previewCandidate.setText("显示当前画面的候选（不需标注）"); root.addView(previewCandidate);
         chooseTemplate=new Button(this); chooseTemplate.setText("选择模板图"); root.addView(chooseTemplate);
         TextView previewHelp=new TextView(this); previewHelp.setText("选择选区用途后在画面中拖动；红框为选择、裁剪或匹配区域，不是设备触控位置。"); root.addView(previewHelp);
@@ -133,6 +135,17 @@ public final class ImageMatchActivity extends Activity {
         scanScenes.setOnClickListener(v -> scanScenes()); renderSelection();
         ScrollView scroll=new ScrollView(this); scroll.addView(root); setContentView(scroll);
         if (getIntent().hasExtra("capture_session")) acceptCapture(getIntent().getLongExtra("capture_session",-1),false);
+    }
+    /** Snapshot the existing diagnostic configuration; no image frames leave this process. */
+    private void startLiveCapture() {
+        if (frame==null) { status.setText("请先选择与采集画面相同尺寸的参考画面，准备模板及搜索区域。"); return; }
+        try {
+            List<OfflineSceneScanner.Candidate> specs=bank.candidates(left.getText().toString(),top.getText().toString(),right.getText().toString(),bottom.getText().toString(),
+                    threshold.getText().toString(),frame.width,frame.height);
+            long token=LiveCaptureSession.INSTANCE.create(frame.width,frame.height,specs,android.os.SystemClock.elapsedRealtime());
+            try { startActivity(new Intent(this,LiveCaptureActivity.class).putExtra("live_session",token)); }
+            catch (RuntimeException ex) { LiveCaptureSession.INSTANCE.stop(token,"页面无法打开。",android.os.SystemClock.elapsedRealtime()); throw ex; }
+        } catch (RuntimeException error) { status.setText("无法准备实时识别："+error.getMessage()); }
     }
     /** Takes the one-use frame only after the user explicitly returns it from the capture page. */
     private void acceptCapture(long id,boolean autoPreview) {

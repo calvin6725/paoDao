@@ -633,3 +633,15 @@ test('pixel recognition pipeline stays separate from capture and physical action
  assert.match(code,/stability\.observe/);
  assert.match(code,/clockFailed=true/);
 });
+test('live capture is bounded, consent-gated and isolated from input dispatch',()=>{
+ const manifest=read('AndroidManifest.xml');
+ assert.match(manifest,/android:name="\.LiveCaptureService" android:exported="false" android:foregroundServiceType="mediaProjection"/);
+ assert.match(manifest,/android:name="\.LiveCaptureActivity" android:exported="false"/);
+ const a=read('java/com/paodao/safeprobe/LiveCaptureActivity.java');
+ const s=read('java/com/paodao/safeprobe/LiveCaptureService.java');
+ const h=read('java/com/paodao/safeprobe/LiveCaptureSession.java');
+ assert.match(a,/createScreenCaptureIntent/); assert.match(a,/result!=RESULT_OK/);
+ assert.match(s,/postDelayed\(timeout,60000\)/); assert.match(s,/postDelayed\(noFrames,8000\)/);
+ assert.match(s,/acquireLatestImage/); assert.match(s,/FrameRecognition/); assert.match(s,/projection\.stop\(\)/);
+ for (const code of [a,s,h]) assert.doesNotMatch(code,/dispatchGesture|ProbeService|RunCoordinator|java\.net|openFileOutput/);
+});
