@@ -50,4 +50,41 @@ public class LiveCaptureMetricsTest {
         assertTrue(s.publishRecognition(id,"无匹配",null,10));
         assertTrue(LiveCaptureSession.lastComparisonText(s.status(id),9).contains("时间不可用"));
     }
+    @Test public void timingUsesActualTrackerStreakAndDoesNotEquateGapsWithTargetPage() {
+        final long[] now={100};
+        OfflineSceneScanner.Candidate template=new OfflineSceneScanner.Candidate("A",new int[]{-1},1,1,0,0,1,1,10000,0);
+        FrameRecognition recognition=new FrameRecognition(1,1,Collections.singletonList(template),()->now[0]);
+        LiveCaptureSession session=new LiveCaptureSession(); long id=session(session,1); session.claim(id);
+        long[] times={100,200,1701,1800,1900,2000,2100};
+        int[] pixels={-1,-1,-1,0xff000000,-1,-1,-1};
+        for (int i=0;i<times.length;i++) {
+            now[0]=times[i];
+            FrameRecognition.Result result=recognition.accept(i+1,times[i],new int[]{pixels[i]},1,1,false);
+            assertTrue(session.frameResult(id,result,times[i]));
+        }
+        LiveCaptureMetrics.Snapshot snapshot=session.status(id).metrics;
+        assertEquals(3,snapshot.longestStreak); assertEquals(6,snapshot.gaps);
+        assertEquals(99,snapshot.minGapMs); assertEquals(1501,snapshot.maxGapMs); assertEquals(1,snapshot.overGap);
+        assertEquals(1,snapshot.unknown); assertEquals(1,snapshot.stable);
+        assertTrue(LiveCaptureMetrics.text(snapshot).contains("间隔包含不匹配画面"));
+        session.stop(id,"stopped",2200);
+        now[0]=2201; FrameRecognition.Result late=recognition.accept(8,2201,new int[]{-1},1,1,false);
+        assertFalse(session.frameResult(id,late,2201)); assertEquals(3,session.status(id).metrics.longestStreak);
+        long next=session(session,2300); assertEquals(0,session.status(next).metrics.longestStreak);
+        assertEquals(-1,session.status(next).metrics.minGapMs);
+    }
+    @Test public void nonIncreasingCaptureTimesAreFlaggedAndDoNotCreateMisleadingGaps() {
+        LiveCaptureMetrics metrics=new LiveCaptureMetrics();
+        metrics.timing(100,null); metrics.timing(100,null); metrics.timing(80,null); metrics.timing(90,null);
+        metrics.timing(-1,null); metrics.timing(200,null);
+        LiveCaptureMetrics.Snapshot s=metrics.snapshot();
+        assertEquals(2,s.nonIncreasing); assertEquals(1,s.gaps); assertEquals(10,s.minGapMs); assertEquals(10,s.maxGapMs);
+        assertTrue(LiveCaptureMetrics.text(s).contains("时间戳不递增或缺失：2"));
+    }
+    @Test public void exactly1500MillisecondsDoesNotCountAsOverTheStabilityLimit() {
+        LiveCaptureMetrics metrics=new LiveCaptureMetrics();
+        metrics.timing(1,null); metrics.timing(1501,null); metrics.timing(3002,null);
+        LiveCaptureMetrics.Snapshot s=metrics.snapshot();
+        assertEquals(2,s.gaps); assertEquals(1500,s.minGapMs); assertEquals(1501,s.maxGapMs); assertEquals(1,s.overGap);
+    }
 }

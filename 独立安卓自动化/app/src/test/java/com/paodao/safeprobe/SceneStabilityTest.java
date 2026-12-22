@@ -46,4 +46,18 @@ public class SceneStabilityTest {
         assertEquals(SceneStability.State.INVALID,s.observe(4,1302,1302,a).state);
         assertEquals(SceneStability.State.COLLECTING,s.observe(5,1303,1303,a).state);
     }
+    @Test public void exposedStreakMatchesTheActualStabilityRulesAndIsCapped() {
+        SceneStability s=new SceneStability(); SceneCandidatePreview.Result a=prediction("A"),b=prediction("B");
+        assertEquals(1,s.observe(1,100,100,a).streakCount);
+        assertEquals(2,s.observe(2,200,200,a).streakCount);
+        assertEquals(1,s.observe(3,1701,1701,a).streakCount); // gap exceeds 1500ms
+        assertEquals(2,s.observe(4,1800,1800,a).streakCount);
+        assertEquals(1,s.observe(5,1900,1900,b).streakCount); // another scene
+        assertEquals(0,s.observe(6,2000,2000,unknown()).streakCount);
+        assertEquals(1,s.observe(7,2100,2100,a).streakCount);
+        assertEquals(2,s.observe(8,2200,2200,a).streakCount);
+        assertEquals(3,s.observe(9,2300,2300,a).streakCount);
+        assertEquals(3,s.observe(10,2400,2400,a).streakCount);
+        assertEquals(0,s.observe(10,2401,2401,a).streakCount); // duplicate
+    }
 }

@@ -7,16 +7,19 @@ public final class SceneStability {
     public static final class Result {
         public final State state; public final String scene;
         public final long frameId,firstCapturedMs,capturedMs;
-        private Result(State state,String scene,long frameId,long firstCapturedMs,long capturedMs) {
-            this.state=state; this.scene=scene; this.frameId=frameId; this.firstCapturedMs=firstCapturedMs; this.capturedMs=capturedMs;
+        /** Current same-candidate streak, capped at the required three; zero after uncertain input. */
+        public final int streakCount;
+        private Result(State state,String scene,long frameId,long firstCapturedMs,long capturedMs,int streakCount) {
+            this.state=state; this.scene=scene; this.frameId=frameId; this.firstCapturedMs=firstCapturedMs; this.capturedMs=capturedMs; this.streakCount=streakCount;
         }
     }
-    private static final int REQUIRED=3;
-    private static final long MAX_AGE_MS=1000, MAX_GAP_MS=1500;
+    static final int REQUIRED=3;
+    private static final long MAX_AGE_MS=1000;
+    static final long MAX_GAP_MS=1500;
     private long lastId=-1,lastCaptured=-1,lastNow=-1,firstCaptured=-1;
     private int count; private String scene;
     private void clearCandidate() { scene=null; count=0; firstCaptured=-1; }
-    private Result result(State state) { return new Result(state,state==State.STABLE?scene:null,lastId,firstCaptured,lastCaptured); }
+    private Result result(State state) { return new Result(state,state==State.STABLE?scene:null,lastId,firstCaptured,lastCaptured,count); }
     /** A duplicate id, clock regression, stale frame or uncertain prediction breaks the streak. */
     public Result observe(long frameId,long capturedMs,long now,SceneCandidatePreview.Result preview) {
         if (frameId<0 || capturedMs<0 || now<0 || frameId<=lastId || capturedMs<=lastCaptured || now<lastNow ||
