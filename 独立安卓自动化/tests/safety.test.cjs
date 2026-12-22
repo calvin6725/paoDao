@@ -694,3 +694,12 @@ test('idle diagnostics count callbacks and do not relax capture and freshness bo
  assert.match(tracker,/MAX_GAP_MS=1500/); assert.match(tracker,/MAX_AGE_MS=1000/);
  assert.doesNotMatch(service,/dispatchGesture|ProbeService|RunCoordinator|java\.net|openFileOutput/);
 });
+
+test('capture deadlines are checked before and after comparison on the worker',()=>{
+ const service=read('java/com/paodao/safeprobe/LiveCaptureService.java');
+ const deadline=read('java/com/paodao/safeprobe/LiveCaptureDeadline.java');
+ assert.match(service,/stopIfExpired\(deadlines\.check\(processingStart\)\)/);
+ assert.match(service,/stopIfExpired\(deadlines\.completed\(processingEnd\)\)/);
+ assert.ok(service.indexOf('deadlines.completed(processingEnd)')<service.indexOf('frameResult(session,r,stamp/1000000L)'));
+ assert.match(deadline,/SESSION_MS=60000, IDLE_MS=8000/);
+});
