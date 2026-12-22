@@ -675,3 +675,11 @@ test('live preview exposes only in-memory aggregate diagnostics, not actions or 
  assert.match(metrics,/不证明画面正确、帧独立或识别准确/);
  for (const s of [metrics,session,service,activity]) assert.doesNotMatch(s,/dispatchGesture|ProbeService|RunCoordinator|java\.net|openFileOutput/);
 });
+test('live streak interruption diagnostics use tracker conditions without input control',()=>{
+ const tracker=read('java/com/paodao/safeprobe/SceneStability.java');
+ const metrics=read('java/com/paodao/safeprobe/LiveCaptureMetrics.java');
+ assert.match(tracker,/enum BreakReason/); assert.match(tracker,/interruptedFrom/);
+ assert.match(metrics,/actual\.breakReasons/); assert.match(metrics,/单次可能同时有多项/);
+ assert.match(metrics,/不代表当前画面或停止前发生中断/);
+ for(const s of [tracker,metrics]) assert.doesNotMatch(s,/dispatchGesture|ProbeService|RunCoordinator|java\.net|openFileOutput/);
+});

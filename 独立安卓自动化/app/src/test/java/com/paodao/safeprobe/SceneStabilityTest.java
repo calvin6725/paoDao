@@ -60,4 +60,40 @@ public class SceneStabilityTest {
         assertEquals(3,s.observe(10,2400,2400,a).streakCount);
         assertEquals(0,s.observe(10,2401,2401,a).streakCount); // duplicate
     }
+    @Test public void recordsActualInterruptedStreakConditionsIncludingCoexistingCauses() {
+        SceneStability s=new SceneStability(); SceneCandidatePreview.Result a=prediction("A"),b=prediction("B");
+        assertTrue(s.observe(1,100,100,unknown()).breakReasons.isEmpty()); // no existing streak
+        s.observe(2,200,200,a); s.observe(3,300,300,a);
+        SceneStability.Result noMatch=s.observe(4,400,400,unknown());
+        assertEquals(2,noMatch.interruptedFrom); assertEquals(0,noMatch.streakCount);
+        assertEquals(Collections.singleton(SceneStability.BreakReason.NO_MATCH),noMatch.breakReasons);
+        try { noMatch.breakReasons.clear(); fail(); } catch (UnsupportedOperationException expected) { }
+        s.observe(5,500,500,a);
+        SceneStability.Result sameAfterGap=s.observe(6,2001,2001,a);
+        assertEquals(1,sameAfterGap.interruptedFrom); assertEquals(Collections.singleton(SceneStability.BreakReason.GAP),sameAfterGap.breakReasons);
+        s.observe(7,2100,2100,a); // two A
+        SceneStability.Result changedAfterGap=s.observe(8,3601,3601,b);
+        assertEquals(2,changedAfterGap.interruptedFrom); assertEquals(1,changedAfterGap.streakCount);
+        assertTrue(changedAfterGap.breakReasons.contains(SceneStability.BreakReason.GAP));
+        assertTrue(changedAfterGap.breakReasons.contains(SceneStability.BreakReason.SCENE_CHANGED));
+        SceneStability.Result noMatchAfterGap=s.observe(9,5102,5102,unknown());
+        assertTrue(noMatchAfterGap.breakReasons.contains(SceneStability.BreakReason.GAP));
+        assertTrue(noMatchAfterGap.breakReasons.contains(SceneStability.BreakReason.NO_MATCH));
+        s.observe(10,5200,5200,a);
+        SceneStability.Result invalid=s.observe(10,5201,5201,a);
+        assertEquals(1,invalid.interruptedFrom); assertEquals(Collections.singleton(SceneStability.BreakReason.FRAME_INVALID),invalid.breakReasons);
+    }
+    @Test public void conflictOverlapAndSnapshotExpiryAreDistinctFromNoMatch() {
+        SceneStability s=new SceneStability(); SceneCandidatePreview.Result a=prediction("A");
+        SceneCandidatePreview.Result conflict=SceneCandidatePreview.compare(new int[]{0xffffffff},1,1,false,java.util.Arrays.asList(
+                new OfflineSceneScanner.Candidate("A",new int[]{0xffffffff},1,1,0,0,1,1,10000,0),
+                new OfflineSceneScanner.Candidate("B",new int[]{0xffffffff},1,1,0,0,1,1,10000,0)),0,()->1);
+        SceneCandidatePreview.Result overlap=SceneCandidatePreview.compare(new int[]{0xffffffff},1,1,true,Collections.emptyList(),0,()->1);
+        s.observe(1,100,100,a); SceneStability.Result r=s.observe(2,200,200,conflict);
+        assertEquals(Collections.singleton(SceneStability.BreakReason.CONFLICT),r.breakReasons);
+        s.observe(3,300,300,a); r=s.observe(4,400,400,overlap);
+        assertEquals(Collections.singleton(SceneStability.BreakReason.PREDICTION_UNAVAILABLE),r.breakReasons);
+        s.observe(5,500,500,a); r=s.snapshot(1501);
+        assertEquals(Collections.singleton(SceneStability.BreakReason.FRAME_INVALID),r.breakReasons);
+    }
 }

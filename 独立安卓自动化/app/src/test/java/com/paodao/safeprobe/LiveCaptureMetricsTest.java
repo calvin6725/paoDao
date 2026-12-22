@@ -87,4 +87,50 @@ public class LiveCaptureMetricsTest {
         LiveCaptureMetrics.Snapshot s=metrics.snapshot();
         assertEquals(2,s.gaps); assertEquals(1500,s.minGapMs); assertEquals(1501,s.maxGapMs); assertEquals(1,s.overGap);
     }
+    @Test public void interruptedPartialCausesComeFromTrackerAndSimultaneousCausesCountOncePerEvent() {
+        final long[] now={100};
+        OfflineSceneScanner.Candidate white=new OfflineSceneScanner.Candidate("A",new int[]{-1},1,1,0,0,1,1,10000,0);
+        OfflineSceneScanner.Candidate red=new OfflineSceneScanner.Candidate("B",new int[]{0xffff0000},1,1,0,0,1,1,10000,0);
+        FrameRecognition recognition=new FrameRecognition(1,1,java.util.Arrays.asList(white,red),()->now[0]);
+        LiveCaptureSession s=new LiveCaptureSession(); long id=session(s,1); s.claim(id);
+        long[] times={100,200,300,400,1901,2001,2101,2201,2301,2401,4002};
+        int[] pixels={-1,-1,0xff000000,-1,-1,0xffff0000,0xffff0000,0xff000000,-1,-1,0xff000000};
+        for (int i=0;i<times.length;i++) {
+            now[0]=times[i]; FrameRecognition.Result r=recognition.accept(i+1,times[i],new int[]{pixels[i]},1,1,false);
+            assertTrue(s.frameResult(id,r,times[i]));
+        }
+        LiveCaptureMetrics.Snapshot m=s.status(id).metrics;
+        assertEquals(5,m.interruptedPartial); assertEquals(3,m.interruptedAtTwo);
+        assertEquals(3,m.partialReason(SceneStability.BreakReason.NO_MATCH));
+        assertEquals(3,m.twoFrameReason(SceneStability.BreakReason.NO_MATCH));
+        assertEquals(2,m.partialReason(SceneStability.BreakReason.GAP));
+        assertEquals(1,m.twoFrameReason(SceneStability.BreakReason.GAP));
+        assertEquals(1,m.partialReason(SceneStability.BreakReason.SCENE_CHANGED));
+        assertEquals(0,m.partialReason(SceneStability.BreakReason.CONFLICT));
+        assertEquals(0,m.lastStreak); assertTrue(LiveCaptureMetrics.text(m).contains("单次可能同时有多项"));
+        s.stop(id,"stopped",4100); assertEquals(5,s.status(id).metrics.interruptedPartial);
+        now[0]=4200; FrameRecognition.Result late=recognition.accept(12,4200,new int[]{-1},1,1,false);
+        assertFalse(s.frameResult(id,late,4200)); assertEquals(5,s.status(id).metrics.interruptedPartial);
+        long next=session(s,4300); assertEquals(0,s.status(next).metrics.interruptedPartial);
+    }
+    @Test public void lastPartialStreakDoesNotInventAnInterruptionWhenNoMoreFramesArrive() {
+        final long[] now={100};
+        OfflineSceneScanner.Candidate white=new OfflineSceneScanner.Candidate("A",new int[]{-1},1,1,0,0,1,1,10000,0);
+        FrameRecognition recognition=new FrameRecognition(1,1,Collections.singletonList(white),()->now[0]);
+        LiveCaptureSession s=new LiveCaptureSession(); long id=session(s,1); s.claim(id);
+        for (int i=1;i<=2;i++) { now[0]=i*100; assertTrue(s.frameResult(id,recognition.accept(i,now[0],new int[]{-1},1,1,false),now[0])); }
+        s.stop(id,"finished",300); LiveCaptureMetrics.Snapshot m=s.status(id).metrics;
+        assertEquals(2,m.lastStreak); assertEquals(0,m.interruptedPartial);
+        assertTrue(LiveCaptureMetrics.text(m).contains("末次比较候选进度：2/3"));
+        assertTrue(LiveCaptureMetrics.text(m).contains("不代表当前画面或停止前发生中断"));
+    }
+    @Test public void alreadyStableSequenceInterruptionIsNotMiscountedAsPartial() {
+        final long[] now={100};
+        OfflineSceneScanner.Candidate white=new OfflineSceneScanner.Candidate("A",new int[]{-1},1,1,0,0,1,1,10000,0);
+        FrameRecognition recognition=new FrameRecognition(1,1,Collections.singletonList(white),()->now[0]);
+        LiveCaptureSession s=new LiveCaptureSession(); long id=session(s,1); s.claim(id);
+        for (int i=1;i<=3;i++) { now[0]=i*100; s.frameResult(id,recognition.accept(i,now[0],new int[]{-1},1,1,false),now[0]); }
+        now[0]=400; s.frameResult(id,recognition.accept(4,400,new int[]{0xff000000},1,1,false),400);
+        assertEquals(0,s.status(id).metrics.interruptedPartial); assertEquals(0,s.status(id).metrics.lastStreak);
+    }
 }
