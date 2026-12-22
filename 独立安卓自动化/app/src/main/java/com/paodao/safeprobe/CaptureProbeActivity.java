@@ -14,6 +14,7 @@ import android.widget.TextView;
 public final class CaptureProbeActivity extends Activity {
     private static final int CONSENT=702;
     private long session=-1;
+    private boolean handedBack;
     private TextView status;
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -46,7 +47,9 @@ public final class CaptureProbeActivity extends Activity {
         diagnose.setOnClickListener(v -> {
             CaptureInbox.Status current=CaptureInbox.INSTANCE.status(session,SystemClock.elapsedRealtime());
             if (current.state!=CaptureInbox.State.READY) { status.setText("没有可用画面；"+current.message); return; }
-            startActivity(new Intent(this,ImageMatchActivity.class).putExtra("capture_session",session));
+            if (getIntent().getBooleanExtra("return_capture",false)) {
+                handedBack=true; setResult(RESULT_OK,new Intent().putExtra("capture_session",session)); finish();
+            } else startActivity(new Intent(this,ImageMatchActivity.class).putExtra("capture_session",session));
         });
         showStatus();
     }
@@ -71,7 +74,7 @@ public final class CaptureProbeActivity extends Activity {
     @Override protected void onResume() { super.onResume(); if (status!=null) showStatus(); }
     @Override protected void onSaveInstanceState(Bundle out) { out.putLong("session",session); super.onSaveInstanceState(out); }
     @Override protected void onDestroy() {
-        if (isFinishing()) { CaptureInbox.INSTANCE.clear(session); stopService(new Intent(this,OneShotCaptureService.class)); }
+        if (isFinishing() && !handedBack) { CaptureInbox.INSTANCE.clear(session); stopService(new Intent(this,OneShotCaptureService.class)); }
         super.onDestroy();
     }
 }

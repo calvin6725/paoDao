@@ -600,3 +600,15 @@ test('one-shot capture requires explicit system consent, is private, bounded and
  assert.match(ui,/CaptureInbox\.INSTANCE\.take\(id,SystemClock\.elapsedRealtime\(\)\)/);
  assert.doesNotMatch(s+a,/dispatchGesture|ProbeService|java\.net\.|openOutputStream|ACTION_CREATE_DOCUMENT/);
 });
+test('single-frame candidate preview returns no action and capture handoff preserves existing in-memory templates',()=>{
+ const ui=read('java/com/paodao/safeprobe/ImageMatchActivity.java');
+ const cap=read('java/com/paodao/safeprobe/CaptureProbeActivity.java');
+ const core=read('java/com/paodao/safeprobe/SceneCandidatePreview.java');
+ assert.match(ui,/putExtra\("return_capture",true\)/);
+ assert.match(cap,/handedBack=true; setResult\(RESULT_OK/);
+ assert.match(cap,/isFinishing\(\) && !handedBack/);
+ assert.match(ui,/autoPreview && bank\.size\(\)>0\) previewCandidates\(\)/);
+ assert.match(ui,/不代表实时识别，不切换路线、不执行动作/);
+ assert.match(core,/State\.SOURCE_OVERLAP/);
+ assert.doesNotMatch(core,/android\.|dispatchGesture|ProbeService|MediaProjection|startService/);
+});
