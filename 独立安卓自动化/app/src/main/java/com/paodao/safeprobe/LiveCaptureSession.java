@@ -15,16 +15,23 @@ public final class LiveCaptureSession {
     }
     public static final class Status {
         public final boolean active; public final String message; public final long updatedMs;
-        private Status(boolean active,String message,long updatedMs) { this.active=active; this.message=message; this.updatedMs=updatedMs; }
+        /** Most recent historical stable result from this session, not the current scene. */
+        public final String lastStableScene; public final long lastStableObservedMs;
+        private Status(boolean active,String message,long updatedMs,String scene,long observedMs) {
+            this.active=active; this.message=message; this.updatedMs=updatedMs;
+            this.lastStableScene=scene; this.lastStableObservedMs=observedMs;
+        }
     }
     private long sequence,id=-1,updatedMs; private boolean active,claimed;
     private String message="没有实时采集任务。"; private Config config;
+    private String lastStableScene; private long lastStableObservedMs=-1;
     public synchronized long create(int width,int height,List<OfflineSceneScanner.Candidate> candidates,long now) {
         if (active) throw new IllegalStateException("已有实时采集任务，请先停止");
         if (now<0 || width<1 || height<1 || width>4096 || height>4096 || (long)width*height>2000000 || candidates==null || candidates.isEmpty() || candidates.size()>32 || candidates.contains(null))
             throw new IllegalArgumentException("实时识别配置无效");
         if (sequence==Long.MAX_VALUE) throw new IllegalStateException("会话编号已用尽");
         id=++sequence; config=new Config(width,height,candidates); active=true; claimed=false; updatedMs=now;
+        lastStableScene=null; lastStableObservedMs=-1;
         message="已准备模板；尚未授权或采集。"; return id;
     }
     /** A system consent can start at most one service for the current session. */
@@ -37,11 +44,34 @@ public final class LiveCaptureSession {
         if (token!=id || !active || now<updatedMs || text==null) return false;
         message=text; updatedMs=now; return true;
     }
+    /** Atomically publish current text and, only for a stable observation, the historical label.
+     * now is monotonic observation time, not wall-clock time or frame capture time. */
+    public synchronized boolean publishRecognition(long token,String text,String stableScene,long now) {
+        if (token!=id || !active || !claimed || now<updatedMs || text==null) return false;
+        if (stableScene!=null) {
+            if (stableScene.isEmpty() || stableScene.length()>64 || !stableScene.equals(stableScene.trim())) return false;
+            for (int i=0;i<stableScene.length();i++) if (Character.isISOControl(stableScene.charAt(i))) return false;
+            lastStableScene=stableScene; lastStableObservedMs=now;
+        }
+        message=text; updatedMs=now; return true;
+    }
+    /** Explicitly discard the historical text when leaving the diagnostic page. */
+    public synchronized void clearHistory(long token) {
+        if (token==id) { lastStableScene=null; lastStableObservedMs=-1; }
+    }
+    /** Status survives stopping for this in-memory session only, until cleared or a new session is created. */
     public synchronized void stop(long token,String why,long now) {
         if (token!=id || !active) return;
         active=false; config=null; message=why; updatedMs=Math.max(now,updatedMs);
     }
     public synchronized Status status(long token) {
-        return token==id ? new Status(active,message,updatedMs) : new Status(false,"会话已失效；请返回图片诊断重新准备模板。",0);
+        return token==id ? new Status(active,message,updatedMs,lastStableScene,lastStableObservedMs)
+                : new Status(false,"会话已失效；请返回图片诊断重新准备模板。",0,null,-1);
+    }
+    /** Pure presentation, used for display only. A historical match never authorizes an action. */
+    public static String historyText(Status status,long now) {
+        if (status==null || status.lastStableScene==null) return "本次历史稳定候选：无（不等于未曾出现目标画面）。";
+        String age=now<status.lastStableObservedMs ? "时间不可用" : "约"+((now-status.lastStableObservedMs)/1000)+"秒前观察到";
+        return "本次历史稳定候选："+status.lastStableScene+"（"+age+"；仅供人工核对，不代表当前画面或识别正确）";
     }
 }

@@ -132,7 +132,8 @@ public final class LiveCaptureService extends Service {
             else if (r.candidate==SceneCandidatePreview.State.CONFLICT) text="候选冲突，无法判断。";
             else if (r.candidate==SceneCandidatePreview.State.UNKNOWN) text="画面没有匹配已添加的模板。";
             else text="画面或匹配无效、过期或计算量超限。";
-            LiveCaptureSession.INSTANCE.update(session,text+"（仅供人工核对，不执行动作）",SystemClock.elapsedRealtime());
+            String stableScene=r.state==FrameRecognition.State.STABLE && r.stable!=null ? r.stable.scene : null;
+            LiveCaptureSession.INSTANCE.publishRecognition(session,text+"（仅供人工核对，不执行动作）",stableScene,SystemClock.elapsedRealtime());
         } catch (RuntimeException ex) { finish("读取或比较画面失败，采集已停止。"); }
         finally { if (image!=null) image.close(); }
     }
