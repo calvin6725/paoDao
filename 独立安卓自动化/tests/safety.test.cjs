@@ -703,3 +703,14 @@ test('capture deadlines are checked before and after comparison on the worker',(
  assert.ok(service.indexOf('deadlines.completed(processingEnd)')<service.indexOf('frameResult(session,r,stamp/1000000L)'));
  assert.match(deadline,/SESSION_MS=60000, IDLE_MS=8000/);
 });
+test('capture test screen has separate fixed target, visible animation and lifecycle cleanup',()=>{
+ const manifest=read('AndroidManifest.xml');
+ const target=read('java/com/paodao/safeprobe/CaptureTestActivity.java');
+ const live=read('java/com/paodao/safeprobe/LiveCaptureActivity.java');
+ const once=read('java/com/paodao/safeprobe/CaptureProbeActivity.java');
+ assert.match(manifest,/android:name="\.CaptureTestActivity" android:exported="false"/);
+ assert.match(target,/安全测试/); assert.match(target,/静止画面/); assert.match(target,/变化画面/);
+ assert.match(target,/handler\.postDelayed\(this,500\)/); assert.match(target,/onPause\(\).*removeCallbacks\(tick\)/);
+ assert.match(live,/CaptureTestActivity\.class/); assert.match(once,/CaptureTestActivity\.class/);
+ assert.doesNotMatch(target,/MediaProjection|dispatchGesture|ProbeService|RunCoordinator|java\.net|openFileOutput/);
+});

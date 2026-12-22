@@ -37,6 +37,8 @@ public final class LiveCaptureActivity extends Activity {
         TextView info=new TextView(this); info.setText("实时采集诊断：只显示候选文字，不控制游戏。授权后立即共享，约60秒后自动停止（可能延迟）。请先遮挡密码和通知；系统指示或本页可停止。通知被关闭时，停止通知可能不可见。切换到安全测试画面后再返回查看；尺寸变化会停止，受保护画面可能黑屏。结果不是操作许可。"); root.addView(info);
         Button start=new Button(this); start.setText("请求系统授权并开始实时识别"); root.addView(start);
         Button stop=new Button(this); stop.setText("停止实时采集"); root.addView(stop);
+        Button testScreen=new Button(this); testScreen.setText("打开本应用安全测试画面"); root.addView(testScreen);
+        testScreen.setOnClickListener(v -> startActivity(new Intent(this,CaptureTestActivity.class)));
         status=new TextView(this); root.addView(status);
         history=new TextView(this); root.addView(history);
         diagnostics=new TextView(this); root.addView(diagnostics);
