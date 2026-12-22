@@ -54,7 +54,7 @@ public final class OfflineSpawnCheck {
         if (name.isEmpty() || name.length()>4096) throw new IllegalArgumentException("图片路径无效");
         return base.resolve(name).normalize();
     }
-    /** Config is tab-delimited UTF-8. T label file left top right bottom; V label-or-<none> file. */
+    /** T label file crop-L T R B [search-L T R B]; V label-or-<none> file. Tab-delimited UTF-8. */
     static int run(String[] args,PrintStream out,PrintStream err) {
         try {
             if (args.length!=2 || !args[1].matches("9[0-9]|100")) throw new IllegalArgumentException("用法：OfflineSpawnCheck 配置文件 相似度百分比(90-100)");
@@ -66,11 +66,14 @@ public final class OfflineSpawnCheck {
             for (String line:lines) {
                 if (line.trim().isEmpty() || line.startsWith("#")) continue;
                 String[] p=line.split("\\t",-1);
-                if (p.length==7 && p[0].equals("T")) {
+                if ((p.length==7 || p.length==11) && p[0].equals("T")) {
                     if (p[1].equals("<none>")) throw new IllegalArgumentException("<none> 不能用作模板标签");
                     Image image=read(resolve(base,p[2]));
                     ImageCrop.Result crop=ImageCrop.crop(image.pixels,image.width,image.height,p[3],p[4],p[5],p[6]);
-                    OfflineTemplateBank.Window window=OfflineTemplateBank.Window.create(p[3],p[4],p[5],p[6],image.width,image.height,crop.width,crop.height);
+                    // Seven columns preserve fixed-position behavior. An explicit search rectangle
+                    // permits a small position shift but retains the bounded-work and ambiguity checks.
+                    int start=p.length==11 ? 7 : 3;
+                    OfflineTemplateBank.Window window=OfflineTemplateBank.Window.create(p[start],p[start+1],p[start+2],p[start+3],image.width,image.height,crop.width,crop.height);
                     bank.add(p[1],crop.pixels,crop.width,crop.height,image.fingerprint,window);
                 } else if (p.length==3 && p[0].equals("V")) {
                     if (validation.size()>=100) throw new IllegalArgumentException("验证图片最多100张");
@@ -83,7 +86,7 @@ public final class OfflineSpawnCheck {
                 throw new IllegalArgumentException("验证标签不在候选中；负样本请标为<none>");
             OfflineAuditSession audit=new OfflineAuditSession();
             int overlap=0,duplicate=0; Set<OfflineAuditSession.SampleKey> seen=new HashSet<>();
-            out.println("离线固定位置实验：模板区域外未比较；结果仅供人工核对，不控制设备。");
+            out.println("离线指定区域实验：各搜索区域外未比较；结果仅供人工核对，不控制设备。");
             for (Item item:validation) {
                 Image image=read(item.path);
                 if (bank.usesSource(image.fingerprint)) { overlap++; out.println("跳过：疑似模板来源图"); continue; }

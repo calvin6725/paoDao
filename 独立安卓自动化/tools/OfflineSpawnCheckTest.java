@@ -39,4 +39,30 @@ public class OfflineSpawnCheckTest {
         cfg=config("T\tA\tsource.png\t0\t0\t1\t1\nV\tB\tother.png\n");
         assertEquals(2,OfflineSpawnCheck.run(new String[]{cfg.toString(),"100"},new PrintStream(out),new PrintStream(err)));
     }
+    @Test public void optionalSearchAreaCanFindShiftedTemplateWithinBoundaries() throws Exception {
+        image("source.png",4,2,0xffffff,0);
+        image("shifted.png",4,2,0,0xffffff);
+        ByteArrayOutputStream out=new ByteArrayOutputStream(),err=new ByteArrayOutputStream();
+        Path cfg=config("T\tA\tsource.png\t0\t0\t2\t1\nV\tA\tshifted.png\n");
+        assertEquals(0,OfflineSpawnCheck.run(new String[]{cfg.toString(),"100"},new PrintStream(out),new PrintStream(err)));
+        assertTrue(out.toString("UTF-8").contains("漏报=1"));
+        out.reset();
+        cfg=config("T\tA\tsource.png\t0\t0\t2\t1\t0\t0\t4\t1\nV\tA\tshifted.png\n");
+        assertEquals(0,OfflineSpawnCheck.run(new String[]{cfg.toString(),"100"},new PrintStream(out),new PrintStream(err)));
+        assertTrue(out.toString("UTF-8").contains("正确场景=1"));
+    }
+    @Test public void rejectsInvalidOrTooSmallSearchWindow() throws Exception {
+        image("source.png",4,2,0xffffff,0); image("other.png",4,2,0,0xffffff);
+        Path cfg=config("T\tA\tsource.png\t0\t0\t2\t1\t0\t0\t1\t1\nV\tA\tother.png\n");
+        assertEquals(2,OfflineSpawnCheck.run(new String[]{cfg.toString(),"100"},new PrintStream(new ByteArrayOutputStream()),new PrintStream(new ByteArrayOutputStream())));
+    }
+    @Test public void oversizedSearchIsInconclusiveNeverAClaimedMiss() throws Exception {
+        image("source.png",1000,1000,0xffffff,0);
+        image("other.png",1000,1000,0,0xffffff);
+        Path cfg=config("T\tA\tsource.png\t0\t0\t100\t100\t0\t0\t1000\t1000\nV\tA\tother.png\n");
+        ByteArrayOutputStream out=new ByteArrayOutputStream();
+        assertEquals(0,OfflineSpawnCheck.run(new String[]{cfg.toString(),"100"},new PrintStream(out),new PrintStream(new ByteArrayOutputStream())));
+        assertTrue(out.toString("UTF-8").contains("INVALID_OR_EXPIRED"));
+        assertTrue(out.toString("UTF-8").contains("漏报=0，未判定=1"));
+    }
 }
