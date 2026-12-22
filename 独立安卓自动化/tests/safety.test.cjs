@@ -683,3 +683,23 @@ test('live streak interruption diagnostics use tracker conditions without input 
  assert.match(metrics,/不代表当前画面或停止前发生中断/);
  for(const s of [tracker,metrics]) assert.doesNotMatch(s,/dispatchGesture|ProbeService|RunCoordinator|java\.net|openFileOutput/);
 });
+
+test('idle diagnostics count callbacks and do not relax capture and freshness bounds',()=>{
+ const service=read('java/com/paodao/safeprobe/LiveCaptureService.java');
+ const metrics=read('java/com/paodao/safeprobe/LiveCaptureMetrics.java');
+ const tracker=read('java/com/paodao/safeprobe/SceneStability.java');
+ assert.match(service,/Event\.CALLBACK/); assert.match(service,/Event\.EMPTY/);
+ assert.match(service,/comparisonCompleted\(session/); assert.match(service,/postDelayed\(noFrames,8000\)/);
+ assert.match(metrics,/windowCallbacks/); assert.match(metrics,/maxDurationMs/);
+ assert.match(tracker,/MAX_GAP_MS=1500/); assert.match(tracker,/MAX_AGE_MS=1000/);
+ assert.doesNotMatch(service,/dispatchGesture|ProbeService|RunCoordinator|java\.net|openFileOutput/);
+});
+
+test('capture deadlines are checked before and after comparison on the worker',()=>{
+ const service=read('java/com/paodao/safeprobe/LiveCaptureService.java');
+ const deadline=read('java/com/paodao/safeprobe/LiveCaptureDeadline.java');
+ assert.match(service,/stopIfExpired\(deadlines\.check\(processingStart\)\)/);
+ assert.match(service,/stopIfExpired\(deadlines\.completed\(processingEnd\)\)/);
+ assert.ok(service.indexOf('deadlines.completed(processingEnd)')<service.indexOf('frameResult(session,r,stamp/1000000L)'));
+ assert.match(deadline,/SESSION_MS=60000, IDLE_MS=8000/);
+});

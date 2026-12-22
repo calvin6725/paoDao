@@ -3,9 +3,12 @@ package com.paodao.safeprobe;
 /** In-memory aggregate counters only: no screen pixels, package names, or device input.
  * One owner must serialize accesses. acquireLatestImage may silently discard other frames. */
 public final class LiveCaptureMetrics {
-    public enum Event { ACQUIRED, BAD_TIMESTAMP, THROTTLED }
+    public enum Event { CALLBACK, EMPTY, ACQUIRED, BAD_TIMESTAMP, THROTTLED }
     public static final class Snapshot {
         public final long acquired,badTimestamp,throttled,compared,collecting,stable,unknown,conflict,invalid;
+        /** Window since most recent completed comparison, including callbacks that returned no image. */
+        public final long windowCallbacks,windowEmpty,windowAcquired,windowBadTimestamp,windowThrottled;
+        public final long durationSamples,maxDurationMs;
         public final int longestStreak;
         public final long gaps,minGapMs,maxGapMs,overGap,nonIncreasing;
         public final long interruptedPartial,interruptedAtTwo,unavailableResults;
@@ -16,6 +19,9 @@ public final class LiveCaptureMetrics {
         private Snapshot(LiveCaptureMetrics m) {
             acquired=m.acquired; badTimestamp=m.badTimestamp; throttled=m.throttled; compared=m.compared;
             collecting=m.collecting; stable=m.stable; unknown=m.unknown; conflict=m.conflict; invalid=m.invalid;
+            windowCallbacks=m.windowCallbacks; windowEmpty=m.windowEmpty; windowAcquired=m.windowAcquired;
+            windowBadTimestamp=m.windowBadTimestamp; windowThrottled=m.windowThrottled;
+            durationSamples=m.durationSamples; maxDurationMs=m.maxDurationMs;
             longestStreak=m.longestStreak; gaps=m.gaps; minGapMs=m.gaps==0 ? -1 : m.minGapMs;
             maxGapMs=m.gaps==0 ? -1 : m.maxGapMs; overGap=m.overGap; nonIncreasing=m.nonIncreasing;
             interruptedPartial=m.interruptedPartial; interruptedAtTwo=m.interruptedAtTwo; unavailableResults=m.unavailableResults;
@@ -23,6 +29,8 @@ public final class LiveCaptureMetrics {
         }
     }
     private long acquired,badTimestamp,throttled,compared,collecting,stable,unknown,conflict,invalid;
+    private long windowCallbacks,windowEmpty,windowAcquired,windowBadTimestamp,windowThrottled;
+    private long durationSamples,maxDurationMs;
     private long lastTimestamp=-1,gaps,minGapMs=Long.MAX_VALUE,maxGapMs,overGap,nonIncreasing;
     private int longestStreak,lastStreak=-1;
     private long interruptedPartial,interruptedAtTwo,unavailableResults;
@@ -32,10 +40,17 @@ public final class LiveCaptureMetrics {
     public void event(Event e) {
         if (e==null) throw new IllegalArgumentException("事件无效");
         switch (e) {
-            case ACQUIRED: acquired=plus(acquired); break;
-            case BAD_TIMESTAMP: badTimestamp=plus(badTimestamp); break;
-            case THROTTLED: throttled=plus(throttled); break;
+            case CALLBACK: windowCallbacks=plus(windowCallbacks); break;
+            case EMPTY: windowEmpty=plus(windowEmpty); break;
+            case ACQUIRED: acquired=plus(acquired); windowAcquired=plus(windowAcquired); break;
+            case BAD_TIMESTAMP: badTimestamp=plus(badTimestamp); windowBadTimestamp=plus(windowBadTimestamp); break;
+            case THROTTLED: throttled=plus(throttled); windowThrottled=plus(windowThrottled); break;
         }
+    }
+    /** Caller resets the window only after a comparison is completed and recorded. */
+    public void comparisonCompleted(long durationMs) {
+        if (durationMs>=0) { durationSamples=plus(durationSamples); maxDurationMs=Math.max(maxDurationMs,durationMs); }
+        windowCallbacks=windowEmpty=windowAcquired=windowBadTimestamp=windowThrottled=0;
     }
     /** Classifies the final output rather than interpreting a candidate from an invalid or stale frame. */
     public void result(FrameRecognition.State state,SceneCandidatePreview.State candidate) {
@@ -110,6 +125,10 @@ public final class LiveCaptureMetrics {
                 +"时间戳不递增或缺失："+s.nonIncreasing+" 次。\n"
                 +"未达3帧的候选被新比较打断："+s.interruptedPartial+"次，其中2帧后打断 "+s.interruptedAtTwo+"次。"
                 +"条件："+causes(s)+"（单次可能同时有多项）。"
+                +"\n末次比较完成后（若无则启动后）至停止或当前：回调 "+s.windowCallbacks+" 次，取空 "+s.windowEmpty+" 次，取到 "+s.windowAcquired
+                +" 帧（其中时间戳异常/过期 "+s.windowBadTimestamp+"，限频 "+s.windowThrottled+"）。"
+                +"比较处理耗时："+(s.durationSamples==0 ? "无记录" : "最长 "+s.maxDurationMs+" 毫秒（"+s.durationSamples+" 次）")
+                +"；不含等待回调，不能单独确定卡在哪里。"
                 +"\n末次比较候选进度："+(s.lastStreak<0 ? "无判定" : s.lastStreak+"/3")
                 +"（历史，不代表当前画面或停止前发生中断）；判定结果不可用 "+s.unavailableResults+" 次。"
                 +"统计包含整个会话所有页面；间隔包含不匹配画面，不能单凭它确定原因，也不证明画面正确、帧独立或识别准确。";

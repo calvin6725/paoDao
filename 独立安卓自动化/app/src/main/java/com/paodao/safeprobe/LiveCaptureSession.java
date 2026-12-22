@@ -77,6 +77,11 @@ public final class LiveCaptureSession {
         metrics.timing(captureMs,result.stable);
         return true;
     }
+    /** Ends the interval only after a comparison has been recorded; no pixel data is retained. */
+    public synchronized boolean comparisonCompleted(long token,long durationMs) {
+        if (token!=id || !active || !claimed || metrics==null) return false;
+        metrics.comparisonCompleted(durationMs); return true;
+    }
     /** Explicitly discard the historical text when leaving the diagnostic page. */
     public synchronized void clearHistory(long token) {
         if (token==id) { lastStableScene=null; lastStableObservedMs=-1; lastComparison=null; lastComparisonMs=-1; metrics=null; }
