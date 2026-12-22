@@ -133,4 +133,40 @@ public class LiveCaptureMetricsTest {
         now[0]=400; s.frameResult(id,recognition.accept(4,400,new int[]{0xff000000},1,1,false),400);
         assertEquals(0,s.status(id).metrics.interruptedPartial); assertEquals(0,s.status(id).metrics.lastStreak);
     }
+    @Test public void idleWindowDistinguishesNoCallbacksEmptyAndRejectedImages() {
+        LiveCaptureMetrics m=new LiveCaptureMetrics();
+        assertEquals(0,m.snapshot().windowCallbacks); assertEquals(0,m.snapshot().windowAcquired);
+        m.event(LiveCaptureMetrics.Event.CALLBACK); m.event(LiveCaptureMetrics.Event.EMPTY);
+        m.event(LiveCaptureMetrics.Event.CALLBACK); m.event(LiveCaptureMetrics.Event.ACQUIRED); m.event(LiveCaptureMetrics.Event.BAD_TIMESTAMP);
+        m.event(LiveCaptureMetrics.Event.CALLBACK); m.event(LiveCaptureMetrics.Event.ACQUIRED); m.event(LiveCaptureMetrics.Event.THROTTLED);
+        LiveCaptureMetrics.Snapshot previous=m.snapshot();
+        assertEquals(3,previous.windowCallbacks); assertEquals(1,previous.windowEmpty);
+        assertEquals(2,previous.windowAcquired); assertEquals(1,previous.windowBadTimestamp); assertEquals(1,previous.windowThrottled);
+        m.comparisonCompleted(145); LiveCaptureMetrics.Snapshot after=m.snapshot();
+        assertEquals(0,after.windowCallbacks); assertEquals(0,after.windowAcquired);
+        assertEquals(2,after.acquired); assertEquals(1,after.badTimestamp); assertEquals(1,after.throttled);
+        assertEquals(1,after.durationSamples); assertEquals(145,after.maxDurationMs);
+        assertEquals(3,previous.windowCallbacks); // snapshot immutable
+        m.comparisonCompleted(60); m.comparisonCompleted(-1);
+        assertEquals(2,m.snapshot().durationSamples); assertEquals(145,m.snapshot().maxDurationMs);
+        assertTrue(LiveCaptureMetrics.text(m.snapshot()).contains("最长 145 毫秒（2 次）"));
+    }
+    @Test public void idleWindowStopsChangingAfterStopAndNewSessionHasNoOldValues() {
+        LiveCaptureSession s=new LiveCaptureSession(); long id=session(s,1); s.claim(id);
+        assertTrue(s.frameEvent(id,LiveCaptureMetrics.Event.CALLBACK));
+        assertTrue(s.frameEvent(id,LiveCaptureMetrics.Event.ACQUIRED));
+        assertTrue(s.comparisonCompleted(id,200));
+        assertTrue(s.frameEvent(id,LiveCaptureMetrics.Event.CALLBACK));
+        assertTrue(s.frameEvent(id,LiveCaptureMetrics.Event.EMPTY));
+        s.stop(id,"timeout",20);
+        assertFalse(s.frameEvent(id,LiveCaptureMetrics.Event.CALLBACK));
+        assertFalse(s.comparisonCompleted(id,9999));
+        LiveCaptureMetrics.Snapshot old=s.status(id).metrics;
+        assertEquals(1,old.windowCallbacks); assertEquals(1,old.windowEmpty);
+        assertEquals(0,old.windowAcquired); assertEquals(200,old.maxDurationMs);
+        long next=session(s,30); s.claim(next);
+        assertEquals(0,s.status(next).metrics.windowCallbacks);
+        assertEquals(0,s.status(next).metrics.durationSamples);
+        assertFalse(s.comparisonCompleted(id,1));
+    }
 }

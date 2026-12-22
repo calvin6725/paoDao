@@ -31,10 +31,14 @@ public final class LiveCaptureService extends Service {
     private static final int NOTIFICATION=8042;
     private HandlerThread thread; private Handler worker;
     private MediaProjection projection; private VirtualDisplay display; private ImageReader reader;
-    private FrameRecognition recognition; private long session=-1,frameId,lastProcessed=-1;
+    private FrameRecognition recognition; private long session=-1,frameId,lastProcessed=-1,waitingSince=-1;
     private boolean started,finished; private LiveCaptureSession.Config config;
     private final Runnable timeout=() -> finish("已达到60秒上限，屏幕采集已停止。");
-    private final Runnable noFrames=() -> finish("8秒内没有可用的新画面，采集已停止。请检查授权、时间戳及画面尺寸。");
+    private final Runnable noFrames=() -> {
+        long now=SystemClock.elapsedRealtime();
+        String elapsed=waitingSince<0 || now<waitingSince ? "时间未知" : "约"+(now-waitingSince)+"毫秒";
+        finish("上次比较完成后（或启动后）"+elapsed+"没有完成新比较，采集已停止。请结合下方回调和处理耗时诊断；原因尚不确定。");
+    };
     private final MediaProjection.Callback projectionCallback=new MediaProjection.Callback() {
         @Override public void onStop() { finish("系统已停止屏幕共享。"); }
         @Override public void onCapturedContentResize(int width,int height) {
@@ -104,6 +108,7 @@ public final class LiveCaptureService extends Service {
             display=projection.createVirtualDisplay("LiveRecognitionPreview",d.width,d.height,metrics.densityDpi,
                     DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,reader.getSurface(),null,worker);
             if (display==null) throw new IllegalStateException("no display");
+            waitingSince=SystemClock.elapsedRealtime();
             if (!worker.postDelayed(timeout,60000) || !worker.postDelayed(noFrames,8000)) throw new IllegalStateException("timer");
             LiveCaptureSession.INSTANCE.update(session,"屏幕共享已启动；等待新画面。",SystemClock.elapsedRealtime());
         } catch (RuntimeException ex) { finish("无法启动实时采集，系统可能拒绝授权或画面不可用。"); }
@@ -113,7 +118,10 @@ public final class LiveCaptureService extends Service {
         Image image=null;
         try {
             if (!LiveCaptureSession.INSTANCE.valid(session)) { finish("采集已取消。"); return; }
-            image=source.acquireLatestImage(); if (image==null) return;
+            long processingStart=SystemClock.elapsedRealtime();
+            LiveCaptureSession.INSTANCE.frameEvent(session,LiveCaptureMetrics.Event.CALLBACK);
+            image=source.acquireLatestImage();
+            if (image==null) { LiveCaptureSession.INSTANCE.frameEvent(session,LiveCaptureMetrics.Event.EMPTY); return; }
             LiveCaptureSession.INSTANCE.frameEvent(session,LiveCaptureMetrics.Event.ACQUIRED);
             long now=System.nanoTime(), stamp=image.getTimestamp();
             if (stamp<=0 || now<stamp || now-stamp>1000000000L) {
@@ -130,7 +138,10 @@ public final class LiveCaptureService extends Service {
             image.close(); image=null;
             FrameRecognition.Result r=recognition.accept(++frameId,stamp/1000000L,pixels,config.width,config.height,false);
             LiveCaptureSession.INSTANCE.frameResult(session,r,stamp/1000000L);
+            long processingEnd=SystemClock.elapsedRealtime();
+            LiveCaptureSession.INSTANCE.comparisonCompleted(session,processingEnd>=processingStart ? processingEnd-processingStart : -1);
             if (r.state==FrameRecognition.State.CLOCK_FAILED) { finish("采集时钟异常，已停止。"); return; }
+            waitingSince=processingEnd;
             worker.removeCallbacks(noFrames); worker.postDelayed(noFrames,8000);
             String text;
             if (r.state==FrameRecognition.State.STABLE) text="最近一次连续三帧候选："+r.stable.scene;
