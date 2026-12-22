@@ -45,6 +45,8 @@ public final class OfflineAuditSession {
     private Config config;
     public int total() { return audit.total(); }
     public int count(RecognitionAudit.Verdict verdict) { return audit.count(verdict); }
+    public int countExpected(String expected,RecognitionAudit.Verdict verdict) { return audit.countExpected(expected,verdict); }
+    public int totalExpected(String expected) { return audit.totalExpected(expected); }
     public void clear() { audit.clear(); samples.clear(); config=null; }
     /** Template changes must call clear(). A changed comparison configuration resets prior counts. */
     public Record record(Set<String> candidates,String expected,OfflineSceneScanner.State state,String observed,Config current,SampleKey sample) {

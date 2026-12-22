@@ -544,6 +544,21 @@ test('route notes preview is manual and does not save or generate actions',()=>{
  assert.match(ui,/original\.equals\(steps\.getText\(\)\.toString\(\)\)/);
  assert.doesNotMatch(d,/android\.|ProbeService|dispatchGesture|startActivity/);
 });
+test('one offline candidate can be removed without clearing unrelated templates',()=>{
+ const bank=read('java/com/paodao/safeprobe/OfflineTemplateBank.java');
+ const ui=read('java/com/paodao/safeprobe/ImageMatchActivity.java');
+ assert.match(bank,/revision!=expectedRevision/); assert.match(bank,/total-=removed\.pixels\.length/);
+ assert.match(ui,/bank\.remove\(position,revision\); audit\.clear\(\); renderBank\(\); renderAudit\(\)/);
+ assert.match(ui,/原始图片和当前模板不会删除/); assert.match(ui,/templateToRemove\.setEnabled\(!value\)/);
+});
+test('offline scene audit shows counts grouped by human label, including negatives',()=>{
+ const audit=read('java/com/paodao/safeprobe/RecognitionAudit.java');
+ const ui=read('java/com/paodao/safeprobe/ImageMatchActivity.java');
+ assert.match(audit,/perExpected\.get\(expected\)/); assert.match(audit,/perExpected\.clear\(\)/);
+ assert.match(ui,/audit\.totalExpected\(name\)/); assert.match(ui,/audit\.totalExpected\(null\)/);
+ assert.match(ui,/不是按预测结果；不计算准确率/);
+ assert.doesNotMatch(audit,/android\.|ProbeService|dispatchGesture|startActivity/);
+});
 test('gate trace distinguishes lock application and diagnostic snapshots without adding control',()=>{
  const s=read('java/com/paodao/safeprobe/ProbeService.java');
  const a=read('java/com/paodao/safeprobe/MainActivity.java');
@@ -553,4 +568,13 @@ test('gate trace distinguishes lock application and diagnostic snapshots without
  assert.match(a,/GATE 是请求时进程内状态快照，不证明之后状态或系统触点/);
  assert.match(g,/if \(gate==null\) return NO_INSTANCE/);
  assert.doesNotMatch(g,/android\.|dispatchGesture|startActivity|\.lock\(\)/);
+});
+test('offline candidates can retain separate dimension-bound search windows',()=>{
+ const bank=read('java/com/paodao/safeprobe/OfflineTemplateBank.java');
+ const ui=read('java/com/paodao/safeprobe/ImageMatchActivity.java');
+ assert.match(bank,/width!=frameWidth \|\| height!=frameHeight/);
+ assert.match(bank,/e\.window==null/); assert.match(bank,/e\.window\.config\(threshold,width,height/);
+ assert.match(ui,/OfflineTemplateBank\.Window\.create/);
+ assert.match(ui,/区域以外不比较，不代表全图唯一/);
+ assert.doesNotMatch(bank,/android\.|ProbeService|dispatchGesture|startActivity/);
 });

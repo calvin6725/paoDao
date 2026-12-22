@@ -11,6 +11,7 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.ArrayAdapter;
 import android.widget.Spinner;
 import android.widget.EditText;
@@ -46,12 +47,13 @@ public final class ImageMatchActivity extends Activity {
     private final OfflineTemplateBank bank=new OfflineTemplateBank();
     private final OfflineAuditSession audit=new OfflineAuditSession();
     private Image frame,template;
-    private TextView status, selection, bankStatus, auditStatus,coverageStatus;
-    private Spinner expectedScene;
+    private TextView status, selection, bankStatus, auditStatus,coverageStatus,auditBreakdown;
+    private Spinner expectedScene,templateToRemove;
     private DiagnosticPreview preview;
     private RadioGroup selectionMode;
     private RadioButton selectTemplate, selectSearch;
-    private Button chooseFrame,chooseTemplate,run,crop,exportTemplate,clearRegion,addScene,clearScenes,scanScenes,clearAudit,checkCoverage;
+    private CheckBox saveCandidateRegion;
+    private Button chooseFrame,chooseTemplate,run,crop,exportTemplate,clearRegion,addScene,clearScenes,scanScenes,clearAudit,checkCoverage,removeScene;
     private EditText left, top, right, bottom, threshold, cropLeft, cropTop, cropRight, cropBottom, sceneName;
     private volatile boolean destroyed;
     @Override protected void onCreate(Bundle state) {
@@ -94,7 +96,13 @@ public final class ImageMatchActivity extends Activity {
         run=new Button(this); run.setText("开始离线比较"); root.addView(run);
         TextView multiHelp=new TextView(this); multiHelp.setText("多场景静态图片诊断：将当前模板命名后加入候选（总共最多8张）；同名不同图片属于同一场景。增加模板可能增加误报，需用独立图片验证。再选择要比较的画面。若模板名称与所有路线出生点文字完全对应，可显示供人工核对的路线候选；只比较手选静态图，不识别实时画面、不切换或执行路线。离开页面后模板候选丢失。"); root.addView(multiHelp);
         sceneName=new EditText(this); sceneName.setSingleLine(true); sceneName.setHint("场景名称（最多40字）"); sceneName.setFilters(new InputFilter[]{new InputFilter.LengthFilter(40)}); root.addView(sceneName);
+        saveCandidateRegion=new CheckBox(this);
+        saveCandidateRegion.setText("加入候选时保存上方搜索区域（须填写四个边界，之后仅适用于相同尺寸画面）"); root.addView(saveCandidateRegion);
+        TextView perRegionHelp=new TextView(this);
+        perRegionHelp.setText("勾选后每张候选可用独立区域；未勾选的候选使用比较时上方的共用区域。改动候选须删除后重新添加。区域以外不比较，不代表全图唯一。"); root.addView(perRegionHelp);
         addScene=new Button(this); addScene.setText("将当前模板加入场景候选"); root.addView(addScene);
+        templateToRemove=new Spinner(this); root.addView(templateToRemove);
+        removeScene=new Button(this); removeScene.setText("删除选中的一张候选模板"); root.addView(removeScene);
         clearScenes=new Button(this); clearScenes.setText("清空场景候选"); root.addView(clearScenes);
         scanScenes=new Button(this); scanScenes.setText("比较当前画面的场景候选"); root.addView(scanScenes);
         bankStatus=new TextView(this); root.addView(bankStatus);
@@ -104,6 +112,7 @@ public final class ImageMatchActivity extends Activity {
         TextView auditHelp=new TextView(this); auditHelp.setText("人工标注：每次比较前选择图片所属候选或不属于任何候选。仅记录本页内存；相同像素的图片会被提示可能重复而不计数，参数变化后下一次有效记录会重置统计。指纹可能碰撞或漏掉修改过的副本，不能证明样本独立或实机准确率。"); root.addView(auditHelp);
         expectedScene=new Spinner(this); root.addView(expectedScene);
         auditStatus=new TextView(this); root.addView(auditStatus);
+        auditBreakdown=new TextView(this); root.addView(auditBreakdown);
         clearAudit=new Button(this); clearAudit.setText("清空人工标注统计"); root.addView(clearAudit);
         clearAudit.setOnClickListener(v -> { audit.clear(); renderAudit(); status.setText("统计已清空。"); });
         renderBank(); renderAudit();
@@ -112,6 +121,7 @@ public final class ImageMatchActivity extends Activity {
         chooseFrame.setOnClickListener(v -> choose(FRAME)); chooseTemplate.setOnClickListener(v -> choose(TEMPLATE));
         run.setOnClickListener(v -> compare()); crop.setOnClickListener(v -> cropTemplate());
         addScene.setOnClickListener(v -> addScene());
+        removeScene.setOnClickListener(v -> removeScene());
         clearScenes.setOnClickListener(v -> { bank.clear(); audit.clear(); renderBank(); renderAudit(); status.setText("场景候选和统计已清空。"); });
         scanScenes.setOnClickListener(v -> scanScenes()); renderSelection();
         ScrollView scroll=new ScrollView(this); scroll.addView(root); setContentView(scroll);
@@ -214,14 +224,39 @@ public final class ImageMatchActivity extends Activity {
     }
     private void addScene() {
         if (template == null) { status.setText("请先选择或裁剪当前模板。"); return; }
-        try { bank.add(sceneName.getText().toString(),template.pixels,template.width,template.height,template.source); audit.clear(); renderBank(); renderAudit();
-            status.setText("已复制为内存候选并清空统计。更换当前模板不会修改已添加的候选。");
+        try {
+            OfflineTemplateBank.Window window=null;
+            if (saveCandidateRegion.isChecked()) {
+                if (frame==null) throw new IllegalArgumentException("保存独立区域前请先选择参考画面");
+                window=OfflineTemplateBank.Window.create(left.getText().toString(),top.getText().toString(),right.getText().toString(),bottom.getText().toString(),
+                        frame.width,frame.height,template.width,template.height);
+            }
+            bank.add(sceneName.getText().toString(),template.pixels,template.width,template.height,template.source,window); audit.clear(); renderBank(); renderAudit();
+            status.setText("已复制为内存候选并清空统计。"+(window==null ? "使用比较时的共用区域。" : "已保存独立区域及参考尺寸。")+"更换当前模板不会修改已添加的候选。");
         } catch (IllegalArgumentException e) { status.setText(e.getMessage()+"；没有添加。"); }
+    }
+    private void removeScene() {
+        final int position=templateToRemove.getSelectedItemPosition();
+        final long revision=bank.revision();
+        List<String> descriptions=bank.templateDescriptions();
+        if (position<1 || position>descriptions.size()) { status.setText("请选择要删除的候选模板。"); return; }
+        String selected=descriptions.get(position-1);
+        new AlertDialog.Builder(this).setTitle("删除候选模板")
+                .setMessage("删除"+selected+"？其他候选保留，人工统计会清空；原始图片和当前模板不会删除。")
+                .setNegativeButton("取消",null).setPositiveButton("删除",(d,w) -> {
+                    try {
+                        bank.remove(position,revision); audit.clear(); renderBank(); renderAudit();
+                        status.setText("已删除一张候选并清空统计。请重新核对名称覆盖并使用独立图片验证。");
+                    } catch (IllegalArgumentException e) { status.setText(e.getMessage()+"；没有删除。"); }
+                }).show();
     }
     private void renderBank() {
         if (coverageStatus!=null) coverageStatus.setText("模板候选已变化，请重新核对路线名称；不代表真实出生点覆盖。");
         List<String> names=bank.names(); List<String> descriptions=bank.descriptions();
         bankStatus.setText("候选（仅内存，共"+bank.size()+"张模板）："+(names.isEmpty() ? "无" : android.text.TextUtils.join("、",descriptions)));
+        List<String> templateLabels=new ArrayList<>(); templateLabels.add("请选择要删除的模板"); templateLabels.addAll(bank.templateDescriptions());
+        ArrayAdapter<String> removeAdapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,templateLabels);
+        removeAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item); templateToRemove.setAdapter(removeAdapter);
         List<String> labels=new ArrayList<>(); labels.add("请选择人工标注"); labels.add("人工标注：不属于任何候选");
         for (String name:names) labels.add("人工标注："+name);
         ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,labels);
@@ -232,6 +267,20 @@ public final class ImageMatchActivity extends Activity {
                 +"，正确排除 "+audit.count(RecognitionAudit.Verdict.CORRECT_NONE)+"，误报 "+audit.count(RecognitionAudit.Verdict.FALSE_POSITIVE)
                 +"，错场景 "+audit.count(RecognitionAudit.Verdict.WRONG_SCENE)+"，漏报 "+audit.count(RecognitionAudit.Verdict.MISSED_SCENE)
                 +"，未判定 "+audit.count(RecognitionAudit.Verdict.INCONCLUSIVE)+"。仅针对手选静态图片。");
+        StringBuilder detail=new StringBuilder("按人工标注分组（不是按预测结果；不计算准确率）：\n");
+        for (String name:bank.names()) {
+            detail.append(name).append("：共 ").append(audit.totalExpected(name))
+                    .append("，正确场景 ").append(audit.countExpected(name,RecognitionAudit.Verdict.CORRECT_SCENE))
+                    .append("，错场景 ").append(audit.countExpected(name,RecognitionAudit.Verdict.WRONG_SCENE))
+                    .append("，漏报 ").append(audit.countExpected(name,RecognitionAudit.Verdict.MISSED_SCENE))
+                    .append("，未判定 ").append(audit.countExpected(name,RecognitionAudit.Verdict.INCONCLUSIVE)).append("\n");
+        }
+        detail.append("人工标注为不属于任何候选：共 ").append(audit.totalExpected(null))
+                .append("，正确排除 ").append(audit.countExpected(null,RecognitionAudit.Verdict.CORRECT_NONE))
+                .append("，误报 ").append(audit.countExpected(null,RecognitionAudit.Verdict.FALSE_POSITIVE))
+                .append("，未判定 ").append(audit.countExpected(null,RecognitionAudit.Verdict.INCONCLUSIVE))
+                .append("。每组需要独立样本，标注错误会影响结果；不代表实机准确率。");
+        auditBreakdown.setText(detail.toString());
     }
     private List<OfflineSpawnSelection.Entry> routeCandidatesForDiagnostic() {
         SharedPreferences route=getSharedPreferences("route_draft_v1",MODE_PRIVATE);
@@ -352,7 +401,7 @@ public final class ImageMatchActivity extends Activity {
         preview.setEnabled(!value); selectTemplate.setEnabled(!value); selectSearch.setEnabled(!value);
         chooseFrame.setEnabled(!value); chooseTemplate.setEnabled(!value); crop.setEnabled(!value);
         exportTemplate.setEnabled(!value); clearRegion.setEnabled(!value); run.setEnabled(!value);
-        addScene.setEnabled(!value); clearScenes.setEnabled(!value); scanScenes.setEnabled(!value); clearAudit.setEnabled(!value); checkCoverage.setEnabled(!value); expectedScene.setEnabled(!value);
+        addScene.setEnabled(!value); saveCandidateRegion.setEnabled(!value); removeScene.setEnabled(!value); templateToRemove.setEnabled(!value); clearScenes.setEnabled(!value); scanScenes.setEnabled(!value); clearAudit.setEnabled(!value); checkCoverage.setEnabled(!value); expectedScene.setEnabled(!value);
         for (EditText input : new EditText[]{left,top,right,bottom,threshold,cropLeft,cropTop,cropRight,cropBottom,sceneName}) input.setEnabled(!value);
     }
     private void renderSelection() {
