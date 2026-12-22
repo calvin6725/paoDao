@@ -626,3 +626,10 @@ test('future run coordination remains pure and has no device, capture or input a
  assert.match(gate,/after\.firstCapturedMs<=callbackTime/);
  assert.match(gate,/EXIT_PROGRESS\) return false/);
 });
+test('pixel recognition pipeline stays separate from capture and physical actions',()=>{
+ const code=read('java/com/paodao/safeprobe/FrameRecognition.java');
+ assert.doesNotMatch(code,/import android\.|dispatchGesture|ProbeService|MediaProjection|startService|java\.net\./);
+ assert.match(code,/SceneCandidatePreview\.compare/);
+ assert.match(code,/stability\.observe/);
+ assert.match(code,/clockFailed=true/);
+});
