@@ -578,3 +578,10 @@ test('offline candidates can retain separate dimension-bound search windows',()=
  assert.match(ui,/区域以外不比较，不代表全图唯一/);
  assert.doesNotMatch(bank,/android\.|ProbeService|dispatchGesture|startActivity/);
 });
+test('desktop spawn experiment stays local and excludes known template sources',()=>{
+ const fs=require('node:fs');
+ const t=fs.readFileSync(path.join(__dirname,'../tools/OfflineSpawnCheck.java'),'utf8');
+ assert.match(t,/bank\.usesSource\(image\.fingerprint\)/);
+ assert.match(t,/不控制设备/); assert.match(t,/不能代表实际识别率/);
+ assert.doesNotMatch(t,/android\.|dispatchGesture|java\.net\.|ProcessBuilder/);
+});
