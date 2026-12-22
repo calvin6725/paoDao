@@ -1,0 +1,47 @@
+package com.paodao.safeprobe;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
+/** In-process handoff; contains template snapshots and text only, never captured frames. */
+public final class LiveCaptureSession {
+    public static final LiveCaptureSession INSTANCE=new LiveCaptureSession();
+    public static final class Config {
+        public final int width,height; public final List<OfflineSceneScanner.Candidate> candidates;
+        private Config(int width,int height,List<OfflineSceneScanner.Candidate> candidates) {
+            this.width=width; this.height=height; this.candidates=Collections.unmodifiableList(new ArrayList<>(candidates));
+        }
+    }
+    public static final class Status {
+        public final boolean active; public final String message; public final long updatedMs;
+        private Status(boolean active,String message,long updatedMs) { this.active=active; this.message=message; this.updatedMs=updatedMs; }
+    }
+    private long sequence,id=-1,updatedMs; private boolean active,claimed;
+    private String message="没有实时采集任务。"; private Config config;
+    public synchronized long create(int width,int height,List<OfflineSceneScanner.Candidate> candidates,long now) {
+        if (active) throw new IllegalStateException("已有实时采集任务，请先停止");
+        if (now<0 || width<1 || height<1 || width>4096 || height>4096 || (long)width*height>2000000 || candidates==null || candidates.isEmpty() || candidates.size()>32 || candidates.contains(null))
+            throw new IllegalArgumentException("实时识别配置无效");
+        if (sequence==Long.MAX_VALUE) throw new IllegalStateException("会话编号已用尽");
+        id=++sequence; config=new Config(width,height,candidates); active=true; claimed=false; updatedMs=now;
+        message="已准备模板；尚未授权或采集。"; return id;
+    }
+    /** A system consent can start at most one service for the current session. */
+    public synchronized Config claim(long token) {
+        if (token!=id || !active || claimed || config==null) return null;
+        claimed=true; return config;
+    }
+    public synchronized boolean valid(long token) { return token==id && active; }
+    public synchronized boolean update(long token,String text,long now) {
+        if (token!=id || !active || now<updatedMs || text==null) return false;
+        message=text; updatedMs=now; return true;
+    }
+    public synchronized void stop(long token,String why,long now) {
+        if (token!=id || !active) return;
+        active=false; config=null; message=why; updatedMs=Math.max(now,updatedMs);
+    }
+    public synchronized Status status(long token) {
+        return token==id ? new Status(active,message,updatedMs) : new Status(false,"会话已失效；请返回图片诊断重新准备模板。",0);
+    }
+}

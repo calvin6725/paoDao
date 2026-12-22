@@ -37,4 +37,12 @@ public class OfflineAuditSessionTest {
         OfflineAuditSession s=new OfflineAuditSession(); record(s,a,key(1,2)); s.clear(); assertEquals(0,s.total());
         assertEquals(OfflineAuditSession.Record.RECORDED,record(s,a,key(1,2)));
     }
+    @Test public void breakdownDoesNotCountDuplicatesAndResetsWithSettings() {
+        OfflineAuditSession s=new OfflineAuditSession(); record(s,a,key(1,2)); record(s,a,key(1,2));
+        assertEquals(1,s.totalExpected("A")); assertEquals(1,s.countExpected("A",RecognitionAudit.Verdict.CORRECT_SCENE));
+        s.record(Collections.singleton("A"),null,OfflineSceneScanner.State.UNKNOWN,null,a,key(3,4));
+        assertEquals(1,s.totalExpected(null)); record(s,b,key(1,2));
+        assertEquals(0,s.totalExpected(null)); assertEquals(1,s.totalExpected("A"));
+        s.clear(); assertEquals(0,s.totalExpected("A"));
+    }
 }

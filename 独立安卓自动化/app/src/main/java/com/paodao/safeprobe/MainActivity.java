@@ -58,6 +58,8 @@ public final class MainActivity extends Activity {
         Button transfer = new Button(this); transfer.setText("备份或恢复动作方案");
         transfer.setOnClickListener(v -> startActivity(new Intent(this, PlanTransferActivity.class)));
         root.addView(transfer);
+        Button capture = new Button(this); capture.setText("单次屏幕采集诊断（需系统授权）");
+        capture.setOnClickListener(v -> startActivity(new Intent(this, CaptureProbeActivity.class))); root.addView(capture);
         Button imageMatch = new Button(this); imageMatch.setText("离线图片匹配诊断（不执行）");
         imageMatch.setOnClickListener(v -> startActivity(new Intent(this, ImageMatchActivity.class)));
         root.addView(imageMatch);
@@ -80,6 +82,7 @@ public final class MainActivity extends Activity {
         lock.setOnClickListener(v -> {
             markTrace(TouchTrace.Kind.LOCK_REQUESTED);
             boolean wasConnected = ProbeService.lockFurtherDispatch();
+            markTrace(wasConnected ? TouchTrace.Kind.LOCK_APPLIED_TO_INSTANCE : TouchTrace.Kind.LOCK_NO_INSTANCE);
             pendingObservation = null;
             report(wasConnected ? "已锁定后续派发；当前手势可能仍在进行，不能证明松手。"
                     : "服务未连接，没有动作可锁定。此按钮不是实机急停。");
@@ -181,7 +184,11 @@ public final class MainActivity extends Activity {
         once.setOnClickListener(v -> {
             if (recording) { report("请先结束录制，再测试手势。"); return; }
             markTrace(TouchTrace.Kind.REQUEST_TAP);
-            if (!ProbeService.available()) { markTrace(TouchTrace.Kind.DISPATCH_REJECTED); report("服务未启用或已锁定；未发出点击。"); return; }
+            ProbeGateSnapshot snapshot=markGateSnapshot();
+            if (!ProbeService.available()) {
+                markTrace(TouchTrace.Kind.DISPATCH_REJECTED);
+                report("未发出点击；请求时进程内服务状态："+gateDescription(snapshot)+"。状态可能变化，不能证明系统触点或急停。"); return;
+            }
             int[] p = new int[2]; target.getLocationOnScreen(p);
             TouchObservation before = TouchObservation.capture(ledger);
             boolean accepted = ProbeService.tapOwnTarget(this, p[0] + target.getWidth()/2, p[1] + target.getHeight()/2);
@@ -192,6 +199,7 @@ public final class MainActivity extends Activity {
         swipe.setOnClickListener(v -> {
             if (recording) { report("请先结束录制，再测试手势。"); return; }
             markTrace(TouchTrace.Kind.REQUEST_SWIPE);
+            markGateSnapshot();
             int[] p = new int[2]; target.getLocationOnScreen(p);
             int y = p[1] + target.getHeight() / 2;
             TouchObservation before = TouchObservation.capture(ledger);
@@ -212,6 +220,7 @@ public final class MainActivity extends Activity {
                 ProbeActionMapper.Gesture g = ProbeActionMapper.map(plan.action(index), p[0], p[1], target.getWidth(), target.getHeight());
                 TouchObservation before = TouchObservation.capture(ledger);
                 markTrace(TouchTrace.Kind.REQUEST_DRAFT);
+                markGateSnapshot();
                 boolean accepted = g.swipe ? ProbeService.swipeOwnTarget(this, g.x1, g.y1, g.x2, g.y2)
                         : ProbeService.tapOwnTarget(this, g.x1, g.y1);
                 markTrace(accepted ? TouchTrace.Kind.DISPATCH_ACCEPTED : TouchTrace.Kind.DISPATCH_REJECTED);
@@ -220,6 +229,26 @@ public final class MainActivity extends Activity {
             } catch (IllegalArgumentException error) { report("不能测试：" + error.getMessage()); }
         });
         ScrollView scroll = new ScrollView(this); scroll.addView(root); setContentView(scroll);
+    }
+    /** Record the instantaneous service-instance gate state; not the reason for a later decision. */
+    private ProbeGateSnapshot markGateSnapshot() {
+        ProbeGateSnapshot snapshot=ProbeService.gateSnapshot();
+        TouchTrace.Kind kind;
+        switch (snapshot) {
+            case NO_INSTANCE: kind=TouchTrace.Kind.GATE_NO_INSTANCE; break;
+            case LOCKED: kind=TouchTrace.Kind.GATE_LOCKED; break;
+            case BUSY: kind=TouchTrace.Kind.GATE_BUSY; break;
+            default: kind=TouchTrace.Kind.GATE_READY;
+        }
+        markTrace(kind); return snapshot;
+    }
+    private String gateDescription(ProbeGateSnapshot snapshot) {
+        switch (snapshot) {
+            case NO_INSTANCE: return "没有当前服务实例（不能区分未启用和断开）";
+            case LOCKED: return "当前实例已锁定";
+            case BUSY: return "当前实例忙碌";
+            default: return "当前实例未锁定且不忙";
+        }
     }
     private void confirmTraceExport() {
         if (ledger.activeCount()!=0 || ProbeService.isBusy()) { report("本页仍有活动触点或服务忙碌；请先结束测试再考虑导出。"); return; }
@@ -285,7 +314,7 @@ public final class MainActivity extends Activity {
             if (e.pointerId>=0) text.append(" id=").append(e.pointerId);
             text.append(" 本页活跃=").append(e.activeCount).append('\n');
         }
-        text.append("仅本页观察，来源未认证；被忽略回调不会继续派发。页面销毁后记录可能丢失。CANCEL不是UP，不能证明系统释放或急停。");
+        text.append("仅本页观察，来源未认证；GATE 是请求时进程内状态快照，不证明之后状态或系统触点。被忽略回调不会继续派发。页面销毁后记录可能丢失。CANCEL不是UP，不能证明系统释放或急停。");
         traceStatus.setText(text.toString());
     }
     private void markTrace(TouchTrace.Kind kind) {

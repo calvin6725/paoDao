@@ -5,9 +5,10 @@ const fs=require('node:fs');
 const path=require('node:path');
 const root=path.join(__dirname,'../app/src/main');
 const read=p=>fs.readFileSync(path.join(root,p),'utf8');
-test('manifest does not declare runtime or network permissions',()=>{
+test('manifest permits only explicitly approved foreground screen-capture service permissions',()=>{
  const m=read('AndroidManifest.xml');
- assert.doesNotMatch(m,/<uses-permission\b/);
+ const permissions=[...m.matchAll(/<uses-permission\s+android:name="([^"]+)"/g)].map(x=>x[1]).sort();
+ assert.deepEqual(permissions,['android.permission.FOREGROUND_SERVICE','android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION']);
  assert.match(m,/android:allowBackup="false"/);
  assert.match(m,/android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"/);
 });
@@ -178,7 +179,7 @@ test('offline scan composes matching without capture or gesture execution',()=>{
  assert.match(s,/MAX_TOTAL_WORK/); assert.match(s,/end-capturedAt > maxAgeMs/);
  assert.doesNotMatch(s,/dispatchGesture|MediaProjection|ProbeService|startService|android\./);
 });
-test('manual image diagnostics stays isolated from capture and gestures',()=>{
+test('manual image diagnostics can accept a single in-process frame without starting capture or gestures',()=>{
  const s=read('java/com/paodao/safeprobe/ImageMatchActivity.java');
  const m=read('AndroidManifest.xml');
  assert.match(m,/android:name="\.ImageMatchActivity" android:exported="false"/);
@@ -543,4 +544,104 @@ test('route notes preview is manual and does not save or generate actions',()=>{
  assert.match(ui,/确认将替换当前步骤输入框，不会保存/);
  assert.match(ui,/original\.equals\(steps\.getText\(\)\.toString\(\)\)/);
  assert.doesNotMatch(d,/android\.|ProbeService|dispatchGesture|startActivity/);
+});
+test('one offline candidate can be removed without clearing unrelated templates',()=>{
+ const bank=read('java/com/paodao/safeprobe/OfflineTemplateBank.java');
+ const ui=read('java/com/paodao/safeprobe/ImageMatchActivity.java');
+ assert.match(bank,/revision!=expectedRevision/); assert.match(bank,/total-=removed\.pixels\.length/);
+ assert.match(ui,/bank\.remove\(position,revision\); audit\.clear\(\); renderBank\(\); renderAudit\(\)/);
+ assert.match(ui,/原始图片和当前模板不会删除/); assert.match(ui,/templateToRemove\.setEnabled\(!value\)/);
+});
+test('offline scene audit shows counts grouped by human label, including negatives',()=>{
+ const audit=read('java/com/paodao/safeprobe/RecognitionAudit.java');
+ const ui=read('java/com/paodao/safeprobe/ImageMatchActivity.java');
+ assert.match(audit,/perExpected\.get\(expected\)/); assert.match(audit,/perExpected\.clear\(\)/);
+ assert.match(ui,/audit\.totalExpected\(name\)/); assert.match(ui,/audit\.totalExpected\(null\)/);
+ assert.match(ui,/不是按预测结果；不计算准确率/);
+ assert.doesNotMatch(audit,/android\.|ProbeService|dispatchGesture|startActivity/);
+});
+test('gate trace distinguishes lock application and diagnostic snapshots without adding control',()=>{
+ const s=read('java/com/paodao/safeprobe/ProbeService.java');
+ const a=read('java/com/paodao/safeprobe/MainActivity.java');
+ const g=read('java/com/paodao/safeprobe/ProbeGateSnapshot.java');
+ assert.match(s,/ProbeGateSnapshot\.observe\(service==null \? null : service\.gate\)/);
+ assert.match(a,/LOCK_APPLIED_TO_INSTANCE : TouchTrace\.Kind\.LOCK_NO_INSTANCE/);
+ assert.match(a,/GATE 是请求时进程内状态快照，不证明之后状态或系统触点/);
+ assert.match(g,/if \(gate==null\) return NO_INSTANCE/);
+ assert.doesNotMatch(g,/android\.|dispatchGesture|startActivity|\.lock\(\)/);
+});
+test('offline candidates can retain separate dimension-bound search windows',()=>{
+ const bank=read('java/com/paodao/safeprobe/OfflineTemplateBank.java');
+ const ui=read('java/com/paodao/safeprobe/ImageMatchActivity.java');
+ assert.match(bank,/width!=frameWidth \|\| height!=frameHeight/);
+ assert.match(bank,/e\.window==null/); assert.match(bank,/e\.window\.config\(threshold,width,height/);
+ assert.match(ui,/OfflineTemplateBank\.Window\.create/);
+ assert.match(ui,/区域以外不比较，不代表全图唯一/);
+ assert.doesNotMatch(bank,/android\.|ProbeService|dispatchGesture|startActivity/);
+});
+test('desktop spawn experiment stays local and excludes known template sources',()=>{
+ const fs=require('node:fs');
+ const t=fs.readFileSync(path.join(__dirname,'../tools/OfflineSpawnCheck.java'),'utf8');
+ assert.match(t,/bank\.usesSource\(image\.fingerprint\)/);
+ assert.match(t,/不控制设备/); assert.match(t,/不能代表实际识别率/);
+ assert.doesNotMatch(t,/android\.|dispatchGesture|java\.net\.|ProcessBuilder/);
+});
+test('one-shot capture requires explicit system consent, is private, bounded and isolated from gestures',()=>{
+ const m=read('AndroidManifest.xml');
+ const a=read('java/com/paodao/safeprobe/CaptureProbeActivity.java');
+ const s=read('java/com/paodao/safeprobe/OneShotCaptureService.java');
+ const ui=read('java/com/paodao/safeprobe/ImageMatchActivity.java');
+ assert.match(m,/android:name="\.CaptureProbeActivity" android:exported="false"/);
+ assert.match(m,/android:name="\.OneShotCaptureService" android:exported="false" android:foregroundServiceType="mediaProjection"/);
+ assert.match(a,/createScreenCaptureIntent\(\)/); assert.match(a,/result!=RESULT_OK \|\| data==null/);
+ assert.match(s,/registerCallback\(projectionCallback,handler\)/); assert.match(s,/startForeground\(NOTIFICATION,notification,ServiceInfo\.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION\)/);
+ assert.match(s,/postDelayed\(arm,8000\)/); assert.match(s,/postDelayed\(timeout,12000\)/);
+ assert.match(s,/ACTION_CANCEL/); assert.match(s,/projection\.stop\(\)/);
+ assert.match(ui,/CaptureInbox\.INSTANCE\.take\(id,SystemClock\.elapsedRealtime\(\)\)/);
+ assert.doesNotMatch(s+a,/dispatchGesture|ProbeService|java\.net\.|openOutputStream|ACTION_CREATE_DOCUMENT/);
+});
+test('single-frame candidate preview returns no action and capture handoff preserves existing in-memory templates',()=>{
+ const ui=read('java/com/paodao/safeprobe/ImageMatchActivity.java');
+ const cap=read('java/com/paodao/safeprobe/CaptureProbeActivity.java');
+ const core=read('java/com/paodao/safeprobe/SceneCandidatePreview.java');
+ assert.match(ui,/putExtra\("return_capture",true\)/);
+ assert.match(cap,/handedBack=true; setResult\(RESULT_OK/);
+ assert.match(cap,/isFinishing\(\) && !handedBack/);
+ assert.match(ui,/autoPreview && bank\.size\(\)>0\) previewCandidates\(\)/);
+ assert.match(ui,/不代表实时识别，不切换路线、不执行动作/);
+ assert.match(core,/State\.SOURCE_OVERLAP/);
+ assert.doesNotMatch(core,/android\.|dispatchGesture|ProbeService|MediaProjection|startService/);
+});
+test('future run coordination remains pure and has no device, capture or input adapter',()=>{
+ const files=['SceneStability.java','RunStepEvidenceGate.java','RunPlan.java','RunCoordinator.java'];
+ for (const f of files) {
+   const code=read('java/com/paodao/safeprobe/'+f);
+   assert.doesNotMatch(code,/import android\.|dispatchGesture|ProbeService|MediaProjection|startService|java\.net\./);
+ }
+ const coordinator=read('java/com/paodao/safeprobe/RunCoordinator.java');
+ const gate=read('java/com/paodao/safeprobe/RunStepEvidenceGate.java');
+ assert.match(coordinator,/SEARCH_EMPTY && pickupFollows/);
+ assert.match(coordinator,/FOUND_WITHOUT_PICKUP_POLICY/);
+ assert.match(gate,/UNCERTAIN|UNCERTAINTY/);
+ assert.match(gate,/after\.firstCapturedMs<=callbackTime/);
+ assert.match(gate,/EXIT_PROGRESS\) return false/);
+});
+test('pixel recognition pipeline stays separate from capture and physical actions',()=>{
+ const code=read('java/com/paodao/safeprobe/FrameRecognition.java');
+ assert.doesNotMatch(code,/import android\.|dispatchGesture|ProbeService|MediaProjection|startService|java\.net\./);
+ assert.match(code,/SceneCandidatePreview\.compare/);
+ assert.match(code,/stability\.observe/);
+ assert.match(code,/clockFailed=true/);
+});
+test('live capture is bounded, consent-gated and isolated from input dispatch',()=>{
+ const manifest=read('AndroidManifest.xml');
+ assert.match(manifest,/android:name="\.LiveCaptureService" android:exported="false" android:foregroundServiceType="mediaProjection"/);
+ assert.match(manifest,/android:name="\.LiveCaptureActivity" android:exported="false"/);
+ const a=read('java/com/paodao/safeprobe/LiveCaptureActivity.java');
+ const s=read('java/com/paodao/safeprobe/LiveCaptureService.java');
+ const h=read('java/com/paodao/safeprobe/LiveCaptureSession.java');
+ assert.match(a,/createScreenCaptureIntent/); assert.match(a,/result!=RESULT_OK/);
+ assert.match(s,/postDelayed\(timeout,60000\)/); assert.match(s,/postDelayed\(noFrames,8000\)/);
+ assert.match(s,/acquireLatestImage/); assert.match(s,/FrameRecognition/); assert.match(s,/projection\.stop\(\)/);
+ for (const code of [a,s,h]) assert.doesNotMatch(code,/dispatchGesture|ProbeService|RunCoordinator|java\.net|openFileOutput/);
 });

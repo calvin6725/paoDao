@@ -30,4 +30,22 @@ public class RecognitionAuditTest {
         try { a.record(scenes,null,OfflineSceneScanner.State.UNKNOWN,null); fail(); } catch(IllegalArgumentException expected) { }
         assertEquals(100,a.count(RecognitionAudit.Verdict.CORRECT_NONE)); a.clear(); assertEquals(0,a.total());
     }
+    @Test public void groupsByHumanLabelIncludingNegativeAndResets() {
+        RecognitionAudit a=new RecognitionAudit();
+        a.record(scenes,"A",OfflineSceneScanner.State.OBSERVED_SINGLE_CANDIDATE,"B");
+        a.record(scenes,"A",OfflineSceneScanner.State.UNKNOWN,null);
+        a.record(scenes,"B",OfflineSceneScanner.State.OBSERVED_SINGLE_CANDIDATE,"B");
+        a.record(scenes,"B",OfflineSceneScanner.State.CONFLICT,null);
+        a.record(scenes,null,OfflineSceneScanner.State.OBSERVED_SINGLE_CANDIDATE,"B");
+        a.record(scenes,null,OfflineSceneScanner.State.UNKNOWN,null);
+        assertEquals(2,a.totalExpected("A")); assertEquals(2,a.totalExpected("B")); assertEquals(2,a.totalExpected(null));
+        assertEquals(1,a.countExpected("A",RecognitionAudit.Verdict.WRONG_SCENE));
+        assertEquals(1,a.countExpected("A",RecognitionAudit.Verdict.MISSED_SCENE));
+        assertEquals(1,a.countExpected("B",RecognitionAudit.Verdict.CORRECT_SCENE));
+        assertEquals(1,a.countExpected("B",RecognitionAudit.Verdict.INCONCLUSIVE));
+        assertEquals(1,a.countExpected(null,RecognitionAudit.Verdict.FALSE_POSITIVE));
+        assertEquals(1,a.countExpected(null,RecognitionAudit.Verdict.CORRECT_NONE));
+        assertEquals(0,a.totalExpected("C"));
+        a.clear(); assertEquals(0,a.totalExpected("A")); assertEquals(0,a.totalExpected(null));
+    }
 }
