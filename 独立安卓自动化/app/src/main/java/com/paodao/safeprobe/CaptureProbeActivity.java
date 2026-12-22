@@ -23,6 +23,8 @@ public final class CaptureProbeActivity extends Activity {
         TextView warning=new TextView(this);
         warning.setText("单次屏幕采集诊断：必须每次亲自同意系统屏幕共享。授权后立即启动屏幕共享，约8秒后只保留一帧，其余帧丢弃；最多等待12秒并自动停止；仅限本机内存，不联网、不自动保存、不触控游戏。所选屏幕可能包含密码、通知和其他隐私，请先关闭或遮挡。受保护内容可能为空白。不同尺寸可能缩放；不是实时识别或操作许可。请先在安全页面验证。"); root.addView(warning);
         Button start=button(root,"请求系统授权并准备单次采集");
+        Button testScreen=button(root,"打开本应用安全测试画面");
+        testScreen.setOnClickListener(v -> startActivity(new Intent(this,CaptureTestActivity.class)));
         Button cancel=button(root,"取消采集并清除画面");
         Button refresh=button(root,"查看采集状态");
         Button diagnose=button(root,"把已采集画面送到图片诊断（手动）");
