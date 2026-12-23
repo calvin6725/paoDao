@@ -81,8 +81,14 @@ public final class OfflineSplitCheck {
                         throw new IllegalArgumentException("使用记录状态无效");
                     sample.usage=p[1];
                 }
+                Set<String> validationGroups=new LinkedHashSet<>();
+                for (Sample sample:samples.values()) if ("validation".equals(sample.role)) validationGroups.add(sample.group);
                 for (Sample sample:samples.values()) {
                     if (sample.usage==null) throw new IllegalArgumentException("使用记录不完整");
+                    // An excluded, unknown-session frame in a validation location could belong to that
+                    // validation session; don't overlook a known or uncertain prior use.
+                    if (sample.session==null && validationGroups.contains(sample.group) && !sample.usage.equals("not_used"))
+                        throw new IllegalArgumentException("验证地点有对局未知且已使用或未知使用状态的图片，不能确认验证对局未使用");
                     if (sample.session!=null && "validation".equals(sessionRoles.get(sample.session)) &&
                             !sample.usage.equals("not_used"))
                         throw new IllegalArgumentException("验证对局有已使用或未知使用状态的图片，不能当作未用对局");
@@ -107,7 +113,7 @@ public final class OfflineSplitCheck {
             }
             out.println(args.length==3 ? "已核对人工使用记录；not_used 只是人工声明，不证明未参与选区、算法、调参或探索。" :
                     "未提供使用记录：没有检查验证图片或同局图片是否用于探索，不代表未见。" );
-            out.println("仅检查显式编号；不读取图片，不证明样本、标注或对局独立，不检查选区和阈值是否看过验证图。");
+            out.println("仅检查显式编号；不读取图片，不证明样本、标注或对局独立，不检查选区和阈值是否看过验证图。其他分组的未知对局也可能相关，需人工核对。");
             out.println("分组有参考和验证只表示人工记录齐全，不证明图片未见、标注正确或可以评估。不同分组不自动是负样本；本工具不约束其他实验，检查通过不证明准确率或可用于动作。");
             return 0;
         } catch (IOException | IllegalArgumentException e) {

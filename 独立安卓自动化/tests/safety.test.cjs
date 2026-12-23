@@ -853,6 +853,8 @@ test('sample split checker rejects known session overlap and does not claim a ve
  const checker=fs.readFileSync(path.join(__dirname,'../tools/OfflineSplitCheck.java'),'utf8');
  assert.match(checker,/sessionRoles\.putIfAbsent\(sample\.session,p\[1\]\)/);
  assert.match(checker,/对局未知的图片只能标记 exclude/);
+ assert.match(checker,/sample\.session==null && validationGroups\.contains\(sample\.group\)/);
+ assert.match(checker,/验证地点有对局未知且已使用或未知使用状态/);
  assert.match(checker,/不检查选区和阈值是否看过验证图/);
  assert.match(checker,/不约束其他实验/);
  assert.doesNotMatch(checker,/ImageIO|android\.|dispatchGesture|java\.net|MediaProjection/);

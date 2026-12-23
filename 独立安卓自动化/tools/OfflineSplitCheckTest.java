@@ -102,4 +102,24 @@ public class OfflineSplitCheckTest {
         assertTrue(out.toString("UTF-8").contains("未提供使用记录"));
     }
 
+    @Test public void unknownSessionInValidationGroupCannotConcealPriorUse() throws Exception {
+        String inv="a\tA\t1\nb\tA\t2\nc\tA\t?\nd\tB\t?\n";
+        String split="a\treference\nb\tvalidation\nc\texclude\nd\texclude\n";
+        for (String state:new String[]{"used","unknown"}) {
+            ByteArrayOutputStream out=new ByteArrayOutputStream(),err=new ByteArrayOutputStream();
+            assertEquals(2,runUsage(inv,split,"a\tused\nb\tnot_used\nc\t"+state+"\nd\tunknown\n",out,err));
+            assertEquals(0,out.size()); assertTrue(err.toString("UTF-8").contains("验证地点有对局未知"));
+        }
+        ByteArrayOutputStream out=new ByteArrayOutputStream(),err=new ByteArrayOutputStream();
+        assertEquals(0,runUsage(inv,split,"a\tused\nb\tnot_used\nc\tnot_used\nd\tunknown\n",out,err));
+        assertTrue(out.toString("UTF-8").contains("其他分组的未知对局也可能相关"));
+        assertTrue(out.toString("UTF-8").contains("not_used 只是人工声明"));
+    }
+    @Test public void withoutUsageStillWarnsEvenWithUnknownSessionInValidationGroup() throws Exception {
+        ByteArrayOutputStream out=new ByteArrayOutputStream(),err=new ByteArrayOutputStream();
+        assertEquals(0,run("a\tA\t1\nb\tA\t2\nc\tA\t?\n", "a\treference\nb\tvalidation\nc\texclude\n",out,err));
+        assertTrue(out.toString("UTF-8").contains("未提供使用记录"));
+        assertTrue(out.toString("UTF-8").contains("其他分组的未知对局也可能相关"));
+    }
+
 }
