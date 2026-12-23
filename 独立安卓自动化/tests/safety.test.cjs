@@ -1196,3 +1196,14 @@ test('annular still-image results appear near controls and invalidate on input c
  const multi=ui.slice(ui.indexOf('private void compareAnnularCandidates()'),ui.indexOf('private void renderStaticCandidates()'));
  for (const block of [single,multi]) assert.match(block,/busy\(false\); showAnnularResult\(text\)/);
 });
+test('route video annotations require explicit preview and do not execute or read video',()=>{
+ const ui=read('java/com/paodao/safeprobe/RouteDraftActivity.java');
+ const notes=read('java/com/paodao/safeprobe/RouteVideoNotes.java');
+ assert.match(ui,/RouteVideoNotes\.prepare\(source\)/);
+ assert.match(ui,/!source\.equals\(videoNotes\.getText\(\)\.toString\(\)\) \|\| !original\.equals\(steps\.getText\(\)\.toString\(\)\)/);
+ assert.match(ui,/替换输入框[\s\S]*?steps\.setText\(draft\.steps\)/);
+ assert.match(ui,/录像未被读取，内容与时间均需人工核对/);
+ assert.match(notes,/MAX_INPUT=3000,MAX_EVENTS=12,MAX_NOTE=160/);
+ assert.match(notes,/time<=previous/); assert.match(notes,/不是动作或已验证路线/);
+ assert.doesNotMatch(notes,/android\.|java\.io|java\.net|dispatchGesture|MediaProjection|ProbeService/);
+});

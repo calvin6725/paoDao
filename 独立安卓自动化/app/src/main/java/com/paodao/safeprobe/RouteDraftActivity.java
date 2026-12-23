@@ -63,6 +63,27 @@ public final class RouteDraftActivity extends Activity {
                         status.setText("已填入未保存的资料草稿；仍须人工补全核对。要保存请使用下方保存按钮，其绑定清除规则不变。");
                     }).show();
         });
+        TextView videoHelp=new TextView(this);
+        videoHelp.setText("人工路线录像标注（不读取录像）：每行填 MM:SS 空格 观察内容，至少2条，时间须递增。未知请写待确认；不要填账号等隐私。输入仅在本页，确认后只替换步骤文字，不自动保存或生成动作。"); root.addView(videoHelp);
+        EditText videoNotes=field(root,"例如：00:00 出生画面；下一行 00:15 途经门口",3000,true);
+        Button prepareVideo= new Button(this); prepareVideo.setText("预览人工录像标注"); root.addView(prepareVideo);
+        TextView videoStatus=new TextView(this); videoStatus.setText("录像标注尚未预览。"); root.addView(videoStatus);
+        prepareVideo.setOnClickListener(v -> {
+            final String source=videoNotes.getText().toString(),original=steps.getText().toString();
+            final RouteVideoNotes.Result draft;
+            try { draft=RouteVideoNotes.prepare(source); }
+            catch (IllegalArgumentException e) { videoStatus.setText(e.getMessage()+"；未更改步骤。"); return; }
+            videoStatus.setText("已准备 "+draft.events+" 条人工标注；须确认预览后才替换输入框。");
+            new AlertDialog.Builder(this).setTitle("录像标注预览（未保存）")
+                    .setMessage(draft.steps+"\n\n替换会丢弃当前步骤输入框的文字，但不会保存、修改已保存路线或绑定。录像未被读取，内容与时间均需人工核对。")
+                    .setNegativeButton("取消",null).setPositiveButton("替换输入框",(dialog,which) -> {
+                        if (!source.equals(videoNotes.getText().toString()) || !original.equals(steps.getText().toString())) {
+                            videoStatus.setText("标注或步骤已变化，未替换；请重新预览。"); return;
+                        }
+                        steps.setText(draft.steps);
+                        videoStatus.setText("已替换未保存的步骤输入；不会生成或执行动作。需要保存请使用下方保存按钮。");
+                    }).show();
+        });
         TextView label = new TextView(this); label.setText("选择已保存的动作方案："); root.addView(label);
         plans = new Spinner(this); root.addView(plans);
         Button refresh = new Button(this); refresh.setText("刷新方案列表"); root.addView(refresh);
