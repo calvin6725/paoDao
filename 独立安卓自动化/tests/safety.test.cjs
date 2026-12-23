@@ -1171,3 +1171,12 @@ test('live stop submission failure keeps retry possible without claiming OS rele
  assert.match(relay,/catch \(RuntimeException ignored\) \{ return false; \}/);
  assert.doesNotMatch(relay,/android\.|dispatchGesture|MediaProjection|java\.net/);
 });
+test('annular intake reads only explicit bounded files and remains offline',()=>{
+ const fs=require('node:fs'),path=require('node:path');
+ const code=fs.readFileSync(path.resolve(__dirname,'../tools/OfflineAnnularIntake.java'),'utf8');
+ assert.match(code,/MAX_FILES=20,MAX_FILE=8\*1024\*1024/);
+ assert.match(code,/MAX_TOTAL=64L\*1024\*1024/);
+ assert.match(code,/reader\.getWidth\(0\)!=1280 \|\| reader\.getHeight\(0\)!=579/);
+ assert.match(code,/LinkOption\.NOFOLLOW_LINKS/); assert.match(code,/不证明地点、对局、独立性、未见性或布局适用/);
+ assert.doesNotMatch(code,/newDirectoryStream|Files\.list\(|Files\.walk\(|android\.|dispatchGesture|MediaProjection|java\.net/);
+});
