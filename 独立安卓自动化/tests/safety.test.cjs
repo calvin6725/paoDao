@@ -1134,3 +1134,13 @@ test('manual multi-candidate annular comparison reports all without choosing a s
  assert.match(ui,/不排序、不选择地点，不参与实时识别或动作/);
  for (const f of ['FrameRecognition.java','LiveCaptureService.java','RunCoordinator.java']) assert.doesNotMatch(read('java/com/paodao/safeprobe/'+f),/AnnularCandidateComparison/);
 });
+test('offline annular batch stays bounded and records errors without choosing a result',()=>{
+ const fs=require('node:fs'),path=require('node:path');
+ const code=fs.readFileSync(path.resolve(__dirname,'../tools/OfflineAnnularBatch.java'),'utf8');
+ const script=fs.readFileSync(path.resolve(__dirname,'../tools/run-offline-annular-batch.ps1'),'utf8');
+ assert.match(code,/MAX_TARGETS=16/); assert.match(code,/separator<2 \|\| separator>4/);
+ assert.match(code,/candidates\.compare\(image\.pixels,image\.width,image\.height\)/);
+ assert.match(code,/return failed \? 2 : 0/); assert.match(code,/\\t-\\terror\\t/);
+ assert.doesNotMatch(code,/android\.|dispatchGesture|MediaProjection|ProbeService|java\.net/);
+ for (const dependency of ['TemplateMatcher.java','SceneDecision.java','AnnularCandidateComparison.java']) assert.ok(script.includes(dependency));
+});
