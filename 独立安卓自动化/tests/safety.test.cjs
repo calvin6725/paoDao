@@ -1079,3 +1079,19 @@ test('offline sample version audit only checks bounded local file bytes',()=>{
  assert.match(code,/不判断截图地点、对局、独立性或使用历史/);
  assert.doesNotMatch(code,/android\.|dispatchGesture|MediaProjection|java\.net|ProbeService/);
 });
+test('fixed 12-spawn exploratory config excludes 12F and cannot dispatch',()=>{
+ const fs=require('node:fs'), path=require('node:path');
+ const config=fs.readFileSync(path.resolve(__dirname,'../tools/大坝12_固定对照.tsv'),'utf8');
+ const rows=config.split(/\r?\n/).filter(line=>line && !line.startsWith('#')).map(line=>line.split('\t'));
+ assert.deepEqual(rows.find(row=>row[0]==='S'),['S','../../零号大坝出生点/12.jpg']);
+ assert.deepEqual(rows.find(row=>row[0]==='P'),['P','4','1']);
+ assert.deepEqual(rows.filter(row=>row[0]==='G'),[
+   ['G','A1_B2','200','160','232','192','450','320','482','352'],
+   ['G','B2_B3','450','320','482','352','700','320','732','352']
+ ]);
+ const targets=rows.filter(row=>row[0]==='V');
+ assert.deepEqual(targets.map(row=>row[1]),['12B','12C','12D','12E','1C','8B','13']);
+ assert.ok(targets.every(row=>row.length===3 && row[2]===`../../零号大坝出生点/${row[1]}.jpg`));
+ assert.ok(rows.every(row=>['S','P','G','V'].includes(row[0])));
+ assert.ok(!rows.some(row=>row.some(value=>value.includes('12F'))));
+});
