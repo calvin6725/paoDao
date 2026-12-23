@@ -1098,3 +1098,14 @@ test('fixed 12-spawn exploratory config excludes 12F and cannot dispatch',()=>{
  assert.ok(rows.every(row=>['S','P','G','V'].includes(row[0])));
  assert.ok(!rows.some(row=>row.some(value=>value.includes('12F'))));
 });
+test('annular map comparison is bounded and remains disconnected from live actions',()=>{
+ const core=read('java/com/paodao/safeprobe/AnnularCorrelation.java');
+ const fs=require('node:fs'),path=require('node:path');
+ const probe=fs.readFileSync(path.resolve(__dirname,'../tools/OfflineAnnularProbe.java'),'utf8');
+ assert.match(core,/MAX_WORK=5_000_000L/); assert.match(core,/Arrays\.equals\(source,target\)/);
+ assert.match(core,/innerRadius>=outerRadius/); assert.match(core,/MIN_VARIANCE=25\.0/);
+ assert.match(probe,/不判断地点、准确率或授权动作/);
+ assert.doesNotMatch(core+probe,/android\.|dispatchGesture|MediaProjection|ProbeService|java\.net/);
+ assert.doesNotMatch(read('java/com/paodao/safeprobe/FrameRecognition.java'),/AnnularCorrelation/);
+ assert.doesNotMatch(read('java/com/paodao/safeprobe/LiveCaptureService.java'),/AnnularCorrelation/);
+});
