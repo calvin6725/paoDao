@@ -12,3 +12,8 @@
 12C.jpg	used
 12D.jpg	used
 12E.jpg	used
+# 已核对文件版本，但未使用 12F 做选区、方法或结果探索；为防未知历史，先标 unknown。
+12F.jpg	unknown
+6.jpg	used
+6B.jpg	used
+# 6/6B 已用于 6c9a711 版本的颜色网格及固定区域共同偏移探索，不能作这些方法的未见验证。

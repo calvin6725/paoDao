@@ -43,4 +43,22 @@ public class OfflineSampleVersionAuditTest {
         StringBuilder config=new StringBuilder(); for (int i=0;i<33;i++) config.append("i").append(i).append(".jpg\t").append(hash(new byte[0])).append('\n');
         assertEquals(2,run(config.toString(),out,err)); assertEquals(0,out.size());
     }
+    @Test public void extraImageNamesAreReportedButNotReadAndOtherFilesIgnored() throws Exception {
+        byte[] a={1}; Files.write(temp.getRoot().toPath().resolve("A.jpg"),a);
+        Files.write(temp.getRoot().toPath().resolve("notes.txt"),new byte[]{2});
+        ByteArrayOutputStream out=new ByteArrayOutputStream(),err=new ByteArrayOutputStream();
+        String manifest="A.jpg\t"+hash(a)+"\n";
+        assertEquals(0,run(manifest,out,err)); out.reset();
+        Files.write(temp.getRoot().toPath().resolve("NEW.PNG"),new byte[8*1024*1024+1]);
+        assertEquals(1,run(manifest,out,err)); assertTrue(out.toString("UTF-8").contains("清单外图片条目数=1"));
+        assertFalse(out.toString("UTF-8").contains("NEW.PNG"));
+    }
+    @Test public void excessiveDirectoryEntriesAbortWithoutPartialResults() throws Exception {
+        byte[] a={1}; Files.write(temp.getRoot().toPath().resolve("A.jpg"),a);
+        for (int i=0;i<512;i++) Files.createFile(temp.getRoot().toPath().resolve("other"+i));
+        ByteArrayOutputStream out=new ByteArrayOutputStream(),err=new ByteArrayOutputStream();
+        assertEquals(2,run("A.jpg\t"+hash(a)+"\n",out,err)); assertEquals(0,out.size());
+        assertTrue(err.toString("UTF-8").contains("目录条目"));
+    }
+
 }

@@ -1069,7 +1069,8 @@ test('offline common-shift groups stay bounded and do not select a scene',()=>{
 test('offline sample version audit only checks bounded local file bytes',()=>{
  const fs=require('node:fs'),path=require('node:path');
  const code=fs.readFileSync(path.resolve(__dirname,'../tools/OfflineSampleVersionAudit.java'),'utf8');
- assert.match(code,/MAX_FILES=32, MAX_FILE=8\*1024\*1024/); assert.match(code,/MAX_TOTAL=64L\*1024\*1024/);
+ assert.match(code,/MAX_FILES=32, MAX_FILE=8\*1024\*1024/); assert.match(code,/MAX_TOTAL=64L\*1024\*1024/); assert.match(code,/MAX_DIRECTORY_ENTRIES=512/);
+ assert.match(code,/清单外图片条目数/);
  assert.match(code,/MessageDigest\.getInstance\("SHA-256"\)/);
  assert.match(code,/不判断截图地点、对局、独立性或使用历史/);
  assert.doesNotMatch(code,/android\.|dispatchGesture|MediaProjection|java\.net|ProbeService/);
