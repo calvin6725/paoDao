@@ -1155,3 +1155,19 @@ test('annular candidate and target duplicate checks are conservative and isolate
  assert.match(batch,/不能证明其他样本独立/);
  for (const f of ['FrameRecognition.java','LiveCaptureService.java','RunCoordinator.java']) assert.doesNotMatch(read('java/com/paodao/safeprobe/'+f),/seenTargets|hasSameCrop/);
 });
+test('live stop submission failure keeps retry possible without claiming OS release',()=>{
+ const activity=read('java/com/paodao/safeprobe/LiveCaptureActivity.java');
+ const relay=read('java/com/paodao/safeprobe/LiveCaptureStopDelivery.java');
+ const start=activity.indexOf('private void stop(String message)');
+ const end=activity.indexOf('@Override protected void onResume()',start);
+ const stop=activity.slice(start,end);
+ assert.match(stop,/LiveCaptureSession\.INSTANCE\.stop\(session,message/);
+ assert.ok(stop.indexOf('INSTANCE.stop(session,message')<stop.indexOf('LiveCaptureStopDelivery.attempt'));
+ assert.match(stop,/if \(submitted\)\s*\{[\s\S]*?started=false;/);
+ assert.match(stop,/else\s*\{[^}]*?可再次点击停止/);
+ assert.match(stop,/服务接收和共享结束尚未确认/);
+ assert.match(stop,/putExtra\(LiveCaptureService\.SESSION,session\)/);
+ assert.match(activity,/out\.putBoolean\("started",started\)/);
+ assert.match(relay,/catch \(RuntimeException ignored\) \{ return false; \}/);
+ assert.doesNotMatch(relay,/android\.|dispatchGesture|MediaProjection|java\.net/);
+});
