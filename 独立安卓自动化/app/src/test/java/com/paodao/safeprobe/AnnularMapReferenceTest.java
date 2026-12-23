@@ -34,4 +34,16 @@ public class AnnularMapReferenceTest {
         try { ref.compare(target,1280,579); fail(); } catch (IllegalArgumentException expected) { assertTrue(expected.getMessage().contains("透明")); }
     }
 
+    @Test public void reusableTargetSnapshotMatchesSeparateComparisonsAndChecksEachSource() {
+        int[] a=frame(31),b=frame(32),target=frame(33);
+        AnnularMapReference ra=AnnularMapReference.create(a,1280,579),rb=AnnularMapReference.create(b,1280,579);
+        AnnularMapReference.TargetSample sample=AnnularMapReference.sampleTarget(target,1280,579);
+        double original=ra.compare(target,1280,579).score;
+        assertEquals(original,ra.compareSample(sample).score,0); assertEquals(rb.compare(target,1280,579).score,rb.compareSample(sample).score,0);
+        java.util.Arrays.fill(target,0xff111111); assertEquals(original,ra.compareSample(sample).score,0);
+        AnnularMapReference.TargetSample sameAsB=AnnularMapReference.sampleTarget(b,1280,579);
+        try { rb.compareSample(sameAsB); fail(); } catch (IllegalArgumentException expected) { assertTrue(expected.getMessage().contains("来源")); }
+        try { rb.compareSample(null); fail(); } catch (IllegalArgumentException expected) { }
+    }
+
 }

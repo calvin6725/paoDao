@@ -1113,12 +1113,24 @@ test('manual annular map reference is bounded and never connected to capture or 
  const ui=read('java/com/paodao/safeprobe/ImageMatchActivity.java');
  const ref=read('java/com/paodao/safeprobe/AnnularMapReference.java');
  assert.match(ref,/WIDTH=1280,HEIGHT=579,CX=166,CY=115,INNER=16,OUTER=60,STEP=2,SEARCH=4/);
- assert.match(ref,/AnnularCorrelation\.compare\(crop,other,SIDE,SIDE,HALF,HALF/);
- assert.match(ref,/sourceKey\.equals\(OfflineAuditSession\.fingerprint/); assert.match(ref,/Arrays\.equals\(crop,other\)/);
+ assert.match(ref,/AnnularCorrelation\.compare\(crop,target\.crop,SIDE,SIDE,HALF,HALF/);
+ assert.match(ref,/target\.matches\(sourceKey\)/); assert.match(ref,/Arrays\.equals\(crop,target\.crop\)/);
  assert.doesNotMatch(ref,/android\.|dispatchGesture|MediaProjection|ProbeService|java\.net/);
  for (const b of ['annularSet','annularCompare','annularClear']) assert.match(ui,new RegExp(b+'\\.setEnabled\\(!value\\)'));
  assert.match(ui,/AnnularMapReference\.create\(source\.pixels,source\.width,source\.height\)/);
  assert.match(ui,/reference\.compare\(target\.pixels,target\.width,target\.height\)/);
  assert.match(ui,/高分不判断地点，不参与实时识别或动作/);
  for (const f of ['FrameRecognition.java','LiveCaptureService.java','RunCoordinator.java']) assert.doesNotMatch(read('java/com/paodao/safeprobe/'+f),/AnnularMapReference/);
+});
+test('manual multi-candidate annular comparison reports all without choosing a scene',()=>{
+ const ui=read('java/com/paodao/safeprobe/ImageMatchActivity.java');
+ const core=read('java/com/paodao/safeprobe/AnnularCandidateComparison.java');
+ assert.match(core,/MAX_CANDIDATES=4/); assert.match(core,/Collections\.unmodifiableList\(output\)/);
+ assert.match(core,/AnnularMapReference\.sampleTarget\(target,width,height\)/);
+ assert.match(core,/c\.reference\.compareSample\(targetSample\)/); assert.match(core,/targetSample\.matches\(c\.key\)/);
+ assert.doesNotMatch(core,/android\.|dispatchGesture|MediaProjection|ProbeService|java\.net/);
+ for (const name of ['annularCandidateAdd','annularCandidateCompare','annularCandidateClear']) assert.match(ui,new RegExp(name+'\\.setEnabled\\(!value\\)'));
+ assert.match(ui,/annularCandidates\.compare\(target\.pixels,target\.width,target\.height\)/);
+ assert.match(ui,/不排序、不选择地点，不参与实时识别或动作/);
+ for (const f of ['FrameRecognition.java','LiveCaptureService.java','RunCoordinator.java']) assert.doesNotMatch(read('java/com/paodao/safeprobe/'+f),/AnnularCandidateComparison/);
 });

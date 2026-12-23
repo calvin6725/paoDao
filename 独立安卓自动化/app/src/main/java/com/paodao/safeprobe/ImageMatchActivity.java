@@ -51,15 +51,16 @@ public final class ImageMatchActivity extends Activity {
     private LandmarkPatch landmarkPatch;
     private SceneColorGridReference colorReference;
     private AnnularMapReference annularReference;
-    private TextView status, selection, bankStatus, auditStatus,coverageStatus,auditBreakdown,landmarkGroupStatus,colorReferenceStatus,staticCandidateStatus,annularStatus;
+    private final AnnularCandidateComparison annularCandidates=new AnnularCandidateComparison();
+    private TextView status, selection, bankStatus, auditStatus,coverageStatus,auditBreakdown,landmarkGroupStatus,colorReferenceStatus,staticCandidateStatus,annularStatus,annularCandidatesStatus;
     private Spinner expectedScene,templateToRemove;
     private DiagnosticPreview preview;
     private RadioGroup selectionMode;
     private RadioButton selectTemplate, selectSearch;
     private CheckBox saveCandidateRegion;
-    private Button landmarkCompare,captureImage,landmarkAdd,landmarkGroupCompare,landmarkCommonCompare,landmarkGroupRemove,landmarkGroupClear,colorReferenceSet,colorReferenceRoi,colorReferenceCompare,colorReferenceClear,annularSet,annularCompare,annularClear,staticCandidateAdd,staticCandidateCompare,staticCandidateClear;
+    private Button landmarkCompare,captureImage,landmarkAdd,landmarkGroupCompare,landmarkCommonCompare,landmarkGroupRemove,landmarkGroupClear,colorReferenceSet,colorReferenceRoi,colorReferenceCompare,colorReferenceClear,annularSet,annularCompare,annularClear,annularCandidateAdd,annularCandidateCompare,annularCandidateClear,staticCandidateAdd,staticCandidateCompare,staticCandidateClear;
     private Button chooseFrame,chooseTemplate,live,run,crop,exportTemplate,clearRegion,addScene,clearScenes,scanScenes,clearAudit,checkCoverage,removeScene,captureFrame,previewCandidate;
-    private EditText left, top, right, bottom, threshold, cropLeft, cropTop, cropRight, cropBottom, sceneName,staticCandidateNote;
+    private EditText left, top, right, bottom, threshold, cropLeft, cropTop, cropRight, cropBottom, sceneName,staticCandidateNote,annularCandidateNote;
     private volatile boolean destroyed;
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -136,6 +137,15 @@ public final class ImageMatchActivity extends Activity {
         annularCompare.setOnClickListener(v -> compareAnnularReference());
         annularClear=new Button(this); annularClear.setText("清空小地图环形参考"); root.addView(annularClear);
         annularClear.setOnClickListener(v -> { annularReference=null; renderAnnularReference(); status.setText("已清空小地图环形参考。"); });
+        annularCandidatesStatus=new TextView(this); annularCandidatesStatus.setText("小地图多候选：0/4；仅1280×579，添加顺序不代表地点。"); root.addView(annularCandidatesStatus);
+        annularCandidateNote=new EditText(this); annularCandidateNote.setSingleLine(true); annularCandidateNote.setHint("小地图候选人工备注（可留空，最多40字）");
+        annularCandidateNote.setFilters(new InputFilter[]{new InputFilter.LengthFilter(40)}); root.addView(annularCandidateNote);
+        annularCandidateAdd=new Button(this); annularCandidateAdd.setText("添加当前画面为小地图候选"); root.addView(annularCandidateAdd);
+        annularCandidateAdd.setOnClickListener(v -> addAnnularCandidate());
+        annularCandidateCompare=new Button(this); annularCandidateCompare.setText("对照全部小地图候选（仅静态图）"); root.addView(annularCandidateCompare);
+        annularCandidateCompare.setOnClickListener(v -> compareAnnularCandidates());
+        annularCandidateClear=new Button(this); annularCandidateClear.setText("清空小地图候选"); root.addView(annularCandidateClear);
+        annularCandidateClear.setOnClickListener(v -> { annularCandidates.clear(); renderAnnularCandidates(); status.setText("已清空小地图候选；不影响单参考和其他模板。"); });
         staticCandidateStatus=new TextView(this); staticCandidateStatus.setText("多候选静态实验：0/4。先从当前画面加入至少两块区域，再添加候选；编号按添加顺序，需自行记录地点。"); root.addView(staticCandidateStatus);
         staticCandidateNote=new EditText(this); staticCandidateNote.setSingleLine(true);
         staticCandidateNote.setHint("候选人工备注（可留空，最多40字）"); staticCandidateNote.setFilters(new InputFilter[]{new InputFilter.LengthFilter(40)}); root.addView(staticCandidateNote);
@@ -490,6 +500,47 @@ public final class ImageMatchActivity extends Activity {
             runOnUiThread(() -> { if (!destroyed) { busy(false); status.setText(text); } });
         });
     }
+    private void renderAnnularCandidates() {
+        StringBuilder text=new StringBuilder("小地图多候选："+annularCandidates.size()+"/4；只保留局部和人工备注，顺序不代表地点：");
+        for (int i=0;i<annularCandidates.size();i++) {
+            String note=annularCandidates.noteAt(i); text.append("\n候选 ").append(i+1).append("（人工备注：").append(note.isEmpty() ? "无" : note).append("）");
+        }
+        annularCandidatesStatus.setText(text.toString());
+    }
+    private void addAnnularCandidate() {
+        if (frame==null) { status.setText("请先选择候选来源画面。"); return; }
+        final Image source=frame; final String note=annularCandidateNote.getText().toString();
+        busy(true); status.setText("正在加入小地图候选……");
+        worker.execute(() -> {
+            String message; boolean added=false;
+            try { annularCandidates.add(source.pixels,source.width,source.height,note); added=true; message="已加入候选；备注由人工填写，不证明地点。"; }
+            catch (IllegalArgumentException ex) { message="未添加候选："+ex.getMessage()+"。"; }
+            catch (RuntimeException ex) { message="未添加候选：图片或计算异常。"; }
+            final String text=message; final boolean success=added;
+            runOnUiThread(() -> { if (!destroyed) { if (success) annularCandidateNote.setText(""); renderAnnularCandidates(); busy(false); status.setText(text); } });
+        });
+    }
+    private void compareAnnularCandidates() {
+        if (frame==null || annularCandidates.size()<2) { status.setText("请先添加至少两个小地图候选，并选择同尺寸对照图。"); return; }
+        final Image target=frame; busy(true); status.setText("正在对照全部小地图候选……");
+        worker.execute(() -> {
+            String message;
+            try {
+                java.util.List<AnnularCandidateComparison.Observation> results=annularCandidates.compare(target.pixels,target.width,target.height);
+                StringBuilder text=new StringBuilder("小地图环形原始数据（按添加顺序）：");
+                for (AnnularCandidateComparison.Observation item:results) {
+                    text.append("\n候选 ").append(item.index).append("（人工备注：").append(item.note.isEmpty() ? "无" : item.note).append("）：");
+                    AnnularCorrelation.Result r=item.result;
+                    if (!r.available) text.append("无可用分数（低纹理）");
+                    else text.append(String.format(java.util.Locale.ROOT,"相关 %.4f，偏移 (%d,%d)，有分 %d/%d，%s",r.score,r.dx,r.dy,r.scored,r.positions,r.boundary ? "触及搜索边界" : "未触及搜索边界"));
+                }
+                message=text.toString();
+            } catch (IllegalArgumentException ex) { message="实验未完成："+ex.getMessage()+"。"; }
+            catch (RuntimeException ex) { message="实验未完成：图片或计算异常。"; }
+            final String text=message+" 仅静态数据；不排序、不选择地点，不参与实时识别或动作。";
+            runOnUiThread(() -> { if (!destroyed) { busy(false); status.setText(text); } });
+        });
+    }
     private void renderStaticCandidates() {
         StringBuilder text=new StringBuilder("多候选静态实验："+staticCandidates.size()+"/4。编号按添加顺序；需自行记录来源图片及地点。更换来源前请清空并重建多区域选区。来源像素坐标（右、下不包含，不是触控坐标）：");
         for (int c=0;c<staticCandidates.size();c++) {
@@ -752,9 +803,9 @@ public final class ImageMatchActivity extends Activity {
         if (value) preview.cancelSelection();
         preview.setEnabled(!value); selectTemplate.setEnabled(!value); selectSearch.setEnabled(!value);
         chooseFrame.setEnabled(!value); chooseTemplate.setEnabled(!value); live.setEnabled(!value); captureFrame.setEnabled(!value); captureImage.setEnabled(!value); previewCandidate.setEnabled(!value); crop.setEnabled(!value);
-        exportTemplate.setEnabled(!value); clearRegion.setEnabled(!value); run.setEnabled(!value); landmarkCompare.setEnabled(!value); landmarkAdd.setEnabled(!value); landmarkGroupCompare.setEnabled(!value); landmarkCommonCompare.setEnabled(!value); landmarkGroupRemove.setEnabled(!value); landmarkGroupClear.setEnabled(!value); colorReferenceSet.setEnabled(!value); colorReferenceRoi.setEnabled(!value); colorReferenceCompare.setEnabled(!value); colorReferenceClear.setEnabled(!value); annularSet.setEnabled(!value); annularCompare.setEnabled(!value); annularClear.setEnabled(!value); staticCandidateAdd.setEnabled(!value); staticCandidateCompare.setEnabled(!value); staticCandidateClear.setEnabled(!value);
+        exportTemplate.setEnabled(!value); clearRegion.setEnabled(!value); run.setEnabled(!value); landmarkCompare.setEnabled(!value); landmarkAdd.setEnabled(!value); landmarkGroupCompare.setEnabled(!value); landmarkCommonCompare.setEnabled(!value); landmarkGroupRemove.setEnabled(!value); landmarkGroupClear.setEnabled(!value); colorReferenceSet.setEnabled(!value); colorReferenceRoi.setEnabled(!value); colorReferenceCompare.setEnabled(!value); colorReferenceClear.setEnabled(!value); annularSet.setEnabled(!value); annularCompare.setEnabled(!value); annularClear.setEnabled(!value); annularCandidateAdd.setEnabled(!value); annularCandidateCompare.setEnabled(!value); annularCandidateClear.setEnabled(!value); staticCandidateAdd.setEnabled(!value); staticCandidateCompare.setEnabled(!value); staticCandidateClear.setEnabled(!value);
         addScene.setEnabled(!value); saveCandidateRegion.setEnabled(!value); removeScene.setEnabled(!value); templateToRemove.setEnabled(!value); clearScenes.setEnabled(!value); scanScenes.setEnabled(!value); clearAudit.setEnabled(!value); checkCoverage.setEnabled(!value); expectedScene.setEnabled(!value);
-        for (EditText input : new EditText[]{left,top,right,bottom,threshold,cropLeft,cropTop,cropRight,cropBottom,sceneName,staticCandidateNote}) input.setEnabled(!value);
+        for (EditText input : new EditText[]{left,top,right,bottom,threshold,cropLeft,cropTop,cropRight,cropBottom,sceneName,staticCandidateNote,annularCandidateNote}) input.setEnabled(!value);
     }
     private void renderSelection() {
         selection.setText("画面："+size(frame)+"；模板："+size(template));

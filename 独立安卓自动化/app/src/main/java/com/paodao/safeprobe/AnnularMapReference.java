@@ -8,6 +8,12 @@ import java.util.Arrays;
 public final class AnnularMapReference {
     private static final int WIDTH=1280,HEIGHT=579,CX=166,CY=115,INNER=16,OUTER=60,STEP=2,SEARCH=4;
     private static final int HALF=OUTER+SEARCH,SIDE=2*HALF+1;
+    /** Internal immutable target snapshot; contains only one bounded crop and a fingerprint. */
+    static final class TargetSample {
+        private final int[] crop; private final OfflineAuditSession.SampleKey key;
+        private TargetSample(int[] crop,OfflineAuditSession.SampleKey key) { this.crop=crop; this.key=key; }
+        boolean matches(OfflineAuditSession.SampleKey source) { return key.equals(source); }
+    }
     private final int[] crop;
     private final OfflineAuditSession.SampleKey sourceKey;
     private AnnularMapReference(int[] crop,OfflineAuditSession.SampleKey sourceKey) { this.crop=crop; this.sourceKey=sourceKey; }
@@ -28,11 +34,17 @@ public final class AnnularMapReference {
     }
     /** Returns only raw numbers for a distinct still image. No label or choice is produced. */
     public AnnularCorrelation.Result compare(int[] target,int width,int height) {
+        return compareSample(sampleTarget(target,width,height));
+    }
+    /** One immutable snapshot may be reused across candidates with this exact fixed preset. */
+    static TargetSample sampleTarget(int[] target,int width,int height) {
         validate(target,width,height);
-        if (sourceKey.equals(OfflineAuditSession.fingerprint(target,width,height)))
-            throw new IllegalArgumentException("疑似参考来源画面，请换另一张截图");
-        int[] other=crop(target);
-        if (Arrays.equals(crop,other)) throw new IllegalArgumentException("参考局部像素重复，不能作为对照");
-        return AnnularCorrelation.compare(crop,other,SIDE,SIDE,HALF,HALF,INNER,OUTER,STEP,SEARCH);
+        return new TargetSample(crop(target),OfflineAuditSession.fingerprint(target,width,height));
+    }
+    AnnularCorrelation.Result compareSample(TargetSample target) {
+        if (target==null) throw new IllegalArgumentException("对照画面缺失");
+        if (target.matches(sourceKey)) throw new IllegalArgumentException("疑似参考来源画面，请换另一张截图");
+        if (Arrays.equals(crop,target.crop)) throw new IllegalArgumentException("参考局部像素重复，不能作为对照");
+        return AnnularCorrelation.compare(crop,target.crop,SIDE,SIDE,HALF,HALF,INNER,OUTER,STEP,SEARCH);
     }
 }
