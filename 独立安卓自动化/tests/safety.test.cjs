@@ -437,7 +437,7 @@ test('strict simulated exit requires explicit sequence and separate result',()=>
  const ui=read('java/com/paodao/safeprobe/OfflineRunRehearsalActivity.java');
  assert.doesNotMatch(exit,/android\.|ProbeService|dispatchGesture|startActivity|OfflineSceneScanner/);
  assert.match(route,/exit\.state\(\)!=OfflineExitRehearsal\.State\.DONE/);
- assert.match(route,/\(stages!=null \|\| exit!=null\) && !routeCompletionAccepted/);
+ assert.match(route,/if \(!routeCompletionAccepted\)/);
  assert.match(ui,/没有实际撤离或读取游戏/);
 });
 test('route library is local manual snapshots, without device execution',()=>{
@@ -1206,4 +1206,14 @@ test('route video annotations require explicit preview and do not execute or rea
  assert.match(notes,/MAX_INPUT=3000,MAX_EVENTS=12,MAX_NOTE=160/);
  assert.match(notes,/time<=previous/); assert.match(notes,/不是动作或已验证路线/);
  assert.doesNotMatch(notes,/android\.|java\.io|java\.net|dispatchGesture|MediaProjection|ProbeService/);
+});
+test('rehearsal requires explicit route finish before any simulated result',()=>{
+ const route=read('java/com/paodao/safeprobe/OfflineRouteRehearsal.java');
+ const verify=route.slice(route.indexOf('public void verifyResult('),route.indexOf('public void stop()'));
+ assert.match(verify,/if \(!routeCompletionAccepted\)/);
+ assert.doesNotMatch(verify,/stages!=null \|\| exit!=null/);
+ assert.ok(verify.indexOf('if (!routeCompletionAccepted)')<verify.indexOf('EventType.RESULT'));
+ assert.match(verify,/SafetyDecision\.choose\(observation\)/);
+ assert.match(verify,/safety\.next==SafetyDecision\.Next\.SAFE_STOP \? safety\.reason\.name\(\) : "EXIT_NOT_CONFIRMED"/);
+ assert.doesNotMatch(route,/android\.|dispatchGesture|MediaProjection|ProbeService|java\.net/);
 });

@@ -127,7 +127,9 @@ public final class OfflineRouteRehearsal {
     public void verifyResult(OfflineRunSession.Outcome outcome,boolean evidenceSimulatedVerified,SafetyDecision.Observation observation) {
         if (terminal()) return;
         if (activeId!=null || steps.position()!=checkpoints.size()) { stop(); return; }
-        if ((stages!=null || exit!=null) && !routeCompletionAccepted) {
+        // Even free-mode rehearsals require the explicit route-finish event; a supplied
+        // settlement label must not bypass that event. This is synthetic sequencing only.
+        if (!routeCompletionAccepted) {
             SafetyDecision.Result safety=SafetyDecision.choose(observation);
             session.haltForRehearsal(safety.next==SafetyDecision.Next.SAFE_STOP ? safety.reason.name() : "EXIT_NOT_CONFIRMED");
             syncStop(); return;
