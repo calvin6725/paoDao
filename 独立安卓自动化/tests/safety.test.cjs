@@ -1180,3 +1180,19 @@ test('annular intake reads only explicit bounded files and remains offline',()=>
  assert.match(code,/LinkOption\.NOFOLLOW_LINKS/); assert.match(code,/不证明地点、对局、独立性、未见性或布局适用/);
  assert.doesNotMatch(code,/newDirectoryStream|Files\.list\(|Files\.walk\(|android\.|dispatchGesture|MediaProjection|java\.net/);
 });
+test('annular still-image results appear near controls and invalidate on input changes',()=>{
+ const ui=read('java/com/paodao/safeprobe/ImageMatchActivity.java');
+ assert.ok(ui.indexOf('annularResult=new TextView(this)')>ui.indexOf('annularCandidateClear=new Button(this)'));
+ assert.ok(ui.indexOf('annularResult=new TextView(this)')<ui.indexOf('staticCandidateStatus=new TextView(this)'));
+ assert.match(ui,/private void clearAnnularResult\(\)[\s\S]*?输入已变化，请重新对照/);
+ assert.match(ui,/private void showAnnularResult\(String text\)[\s\S]*?annularResult\.setText\(text\); status\.setText\(text\)/);
+ assert.match(ui,/Uri uri=data\.getData\(\); if \(request==FRAME\) clearAnnularResult\(\)/);
+ assert.match(ui,/clearAnnularResult\(\); busy\(true\); status\.setText\("正在准备单帧诊断画面/);
+ assert.match(ui,/annularReference=null; renderAnnularReference\(\); clearAnnularResult\(\)/);
+ assert.match(ui,/annularCandidates\.clear\(\); renderAnnularCandidates\(\); clearAnnularResult\(\)/);
+ assert.match(ui,/clearAnnularResult\(\); busy\(true\); status\.setText\("正在准备小地图环形参考/);
+ assert.match(ui,/clearAnnularResult\(\); busy\(true\); status\.setText\("正在加入小地图候选/);
+ const single=ui.slice(ui.indexOf('private void compareAnnularReference()'),ui.indexOf('private void renderAnnularCandidates()'));
+ const multi=ui.slice(ui.indexOf('private void compareAnnularCandidates()'),ui.indexOf('private void renderStaticCandidates()'));
+ for (const block of [single,multi]) assert.match(block,/busy\(false\); showAnnularResult\(text\)/);
+});
