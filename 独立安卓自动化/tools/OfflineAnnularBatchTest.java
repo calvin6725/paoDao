@@ -26,9 +26,10 @@ public class OfflineAnnularBatchTest {
         ByteArrayOutputStream out=new ByteArrayOutputStream(),err=new ByteArrayOutputStream();
         assertEquals(2,run(new String[]{a.toString(),b.toString(),"--",target.toString(),a.toString(),temp.getRoot()+"/missing.png",target.toString()},out,err));
         String s=out.toString("UTF-8"); assertTrue(s.contains("1\t1\tok\t")); assertTrue(s.contains("1\t2\tok\t"));
-        assertTrue(s.contains("2\t-\terror\t")); assertTrue(s.contains("3\t-\terror\t")); assertTrue(s.contains("4\t1\tok\t"));
+        assertTrue(s.contains("2\t-\terror\t")); assertTrue(s.contains("3\t-\terror\t")); assertTrue(s.contains("4\t-\terror\t"));
         assertFalse(s.contains("2\t1\t")); assertFalse(s.contains("3\t1\t")); assertFalse(s.contains(target.toString()));
         assertTrue(err.toString("UTF-8").contains("对照图2未完成：疑似某候选来源画面"));
+        assertTrue(err.toString("UTF-8").contains("对照图4未完成：疑似重复对照画面"));
     }
     @Test public void invalidReferencesAbortBeforeAnyRowsAndNoArgumentsAreRejected() throws Exception {
         Path a=image("a.png",4,false); ByteArrayOutputStream out=new ByteArrayOutputStream(),err=new ByteArrayOutputStream();
@@ -43,4 +44,20 @@ public class OfflineAnnularBatchTest {
         assertEquals(0,run(new String[]{a.toString(),b.toString(),"--",target.toString()},out,err));
         assertTrue(out.toString("UTF-8").contains("1\t1\tunavailable\t-\t-\t-\t")); assertEquals(0,err.size());
     }
+    @Test public void duplicateAfterFailedTargetIsStillExplicitlyRejected() throws Exception {
+        Path a=image("a.png",10,false),b=image("b.png",11,false);
+        ByteArrayOutputStream out=new ByteArrayOutputStream(),err=new ByteArrayOutputStream();
+        assertEquals(2,run(new String[]{a.toString(),b.toString(),"--",a.toString(),a.toString()},out,err));
+        assertTrue(out.toString("UTF-8").contains("1\t-\terror\t"));
+        assertTrue(out.toString("UTF-8").contains("2\t-\terror\t"));
+        assertTrue(err.toString("UTF-8").contains("对照图2未完成：疑似重复对照画面"));
+    }
+    @Test public void duplicateReferenceCropAbortsBeforeAnyRows() throws Exception {
+        Path a=image("a.png",12,false); BufferedImage img=ImageIO.read(a.toFile()); img.setRGB(0,0,img.getRGB(0,0)^1);
+        Path b=temp.getRoot().toPath().resolve("different.png"); assertTrue(ImageIO.write(img,"png",b.toFile()));
+        ByteArrayOutputStream out=new ByteArrayOutputStream(),err=new ByteArrayOutputStream();
+        assertEquals(2,run(new String[]{a.toString(),b.toString(),"--",a.toString()},out,err));
+        assertEquals(0,out.size()); assertTrue(err.toString("UTF-8").contains("局部完全相同"));
+    }
+
 }

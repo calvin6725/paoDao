@@ -3,7 +3,9 @@ package com.paodao.safeprobe;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.file.Paths;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.Locale;
 
 /** Offline raw observations using the same fixed-preset candidate engine as the Android still-image page. */
@@ -36,14 +38,17 @@ public final class OfflineAnnularBatch {
                 }
             }
             out.println("# 探索性原始数据；固定1280x579、中心166,115、内外半径16,60、步长2、搜索±4。");
-            out.println("# 编号依命令行输入顺序；不排序、不判地点，不检查样本独立性或重复对照图。");
+            out.println("# 编号依命令行输入顺序；不排序、不判地点；疑似重复目标会拒绝，不能证明其他样本独立。");
             out.println("# 每个对照图整批成功才输出该图全部候选；error 行表示该图未取得任何候选结果。退出码2表示至少一项失败。");
             out.println("target\tcandidate\tstatus\tscore\tdx\tdy\tsamples\tscored\tpositions\tboundary");
             boolean failed=false;
+            Set<OfflineAuditSession.SampleKey> seenTargets=new HashSet<>();
             for (int i=separator+1;i<args.length;i++) {
                 int targetIndex=i-separator;
                 try {
                     OfflineLandmarkProbe.Image image=OfflineLandmarkProbe.read(Paths.get(args[i]));
+                    OfflineAuditSession.SampleKey key=OfflineAuditSession.fingerprint(image.pixels,image.width,image.height);
+                    if (!seenTargets.add(key)) throw new IllegalArgumentException("疑似重复对照画面（非安全指纹），请检查目标清单");
                     List<AnnularCandidateComparison.Observation> observations=candidates.compare(image.pixels,image.width,image.height);
                     for (AnnularCandidateComparison.Observation observation:observations) {
                         AnnularCorrelation.Result r=observation.result;

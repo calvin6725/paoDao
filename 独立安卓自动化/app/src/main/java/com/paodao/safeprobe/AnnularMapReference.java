@@ -32,6 +32,10 @@ public final class AnnularMapReference {
         validate(source,width,height);
         return new AnnularMapReference(crop(source),OfflineAuditSession.fingerprint(source,width,height));
     }
+    /** Exact crop equality is a conservative duplicate check, not evidence of distinct locations. */
+    boolean hasSameCrop(AnnularMapReference other) {
+        return other!=null && Arrays.equals(crop,other.crop);
+    }
     /** Returns only raw numbers for a distinct still image. No label or choice is produced. */
     public AnnularCorrelation.Result compare(int[] target,int width,int height) {
         return compareSample(sampleTarget(target,width,height));

@@ -1144,3 +1144,14 @@ test('offline annular batch stays bounded and records errors without choosing a 
  assert.doesNotMatch(code,/android\.|dispatchGesture|MediaProjection|ProbeService|java\.net/);
  for (const dependency of ['TemplateMatcher.java','SceneDecision.java','AnnularCandidateComparison.java']) assert.ok(script.includes(dependency));
 });
+test('annular candidate and target duplicate checks are conservative and isolated',()=>{
+ const fs=require('node:fs'),path=require('node:path');
+ const bank=read('java/com/paodao/safeprobe/AnnularCandidateComparison.java');
+ const ref=read('java/com/paodao/safeprobe/AnnularMapReference.java');
+ const batch=fs.readFileSync(path.resolve(__dirname,'../tools/OfflineAnnularBatch.java'),'utf8');
+ assert.match(bank,/c\.reference\.hasSameCrop\(reference\)/);
+ assert.match(ref,/Arrays\.equals\(crop,other\.crop\)/);
+ assert.match(batch,/!seenTargets\.add\(key\)/);
+ assert.match(batch,/不能证明其他样本独立/);
+ for (const f of ['FrameRecognition.java','LiveCaptureService.java','RunCoordinator.java']) assert.doesNotMatch(read('java/com/paodao/safeprobe/'+f),/seenTargets|hasSameCrop/);
+});
