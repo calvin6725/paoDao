@@ -643,7 +643,7 @@ test('live capture is bounded, consent-gated and isolated from input dispatch',(
  const s=read('java/com/paodao/safeprobe/LiveCaptureService.java');
  const h=read('java/com/paodao/safeprobe/LiveCaptureSession.java');
  assert.match(a,/createScreenCaptureIntent/); assert.match(a,/result!=RESULT_OK/);
- assert.match(s,/postDelayed\(timeout,60000\)/); assert.match(s,/postDelayed\(noFrames,8000\)/);
+ assert.match(s,/postDelayed\(timeout,Math\.max\(0,LiveCaptureDeadline\.SESSION_MS-elapsed\)\)/); assert.match(s,/postDelayed\(noFrames,8000\)/);
  assert.match(s,/acquireLatestImage/); assert.match(s,/FrameRecognition/); assert.match(s,/projection\.stop\(\)/);
  for (const code of [a,s,h]) assert.doesNotMatch(code,/dispatchGesture|ProbeService|RunCoordinator|java\.net|openFileOutput/);
 });
@@ -1225,4 +1225,15 @@ test('offline rehearsal invalid events preserve safety priority and do not forge
  assert.match(r,/haltInvalid\(steps\.stopReason\(\)==null \? "STEP_BEGIN_FAILED" : steps\.stopReason\(\)\)/);
  assert.match(r,/public void stop\(\) \{ session\.step\(event\(OfflineRunSession\.EventType\.STOP/);
  assert.doesNotMatch(r,/android\.|dispatchGesture|MediaProjection|ProbeService|java\.net/);
+});
+test('capture startup time is included in the worker session deadline',()=>{
+ const service=read('java/com/paodao/safeprobe/LiveCaptureService.java');
+ const deadline=read('java/com/paodao/safeprobe/LiveCaptureDeadline.java');
+ assert.match(service,/started=true; sessionStartedAt=SystemClock\.elapsedRealtime\(\)/);
+ assert.match(service,/postDelayed\(timeout,Math\.max\(0,LiveCaptureDeadline\.SESSION_MS-elapsed\)\)/);
+ assert.ok(service.indexOf('postDelayed(timeout,Math.max')<service.indexOf('worker.post(() -> begin(data))'));
+ assert.match(service,/new LiveCaptureDeadline\(sessionStartedAt,waitingSince\)/);
+ assert.ok(service.indexOf('deadlines.check(waitingSince)')<service.indexOf('postDelayed(noFrames,8000)'));
+ assert.match(deadline,/start=sessionStart; lastComparison=lastNow=readyAt/);
+ assert.doesNotMatch(service,/dispatchGesture|ProbeService|RunCoordinator|java\.net|openFileOutput/);
 });

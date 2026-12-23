@@ -33,13 +33,13 @@ public final class LiveCaptureService extends Service {
     private HandlerThread thread; private Handler worker;
     private MediaProjection projection; private VirtualDisplay display; private ImageReader reader;
     private FrameRecognition recognition; private LiveCaptureDeadline deadlines;
-    private long session=-1,frameId,lastProcessed=-1,waitingSince=-1;
+    private long session=-1,frameId,lastProcessed=-1,waitingSince=-1,sessionStartedAt=-1;
     private boolean started,finished; private LiveCaptureSession.Config config;
-    private final Runnable timeout=() -> finish("已达到60秒上限，屏幕采集已停止。");
+    private final Runnable timeout=() -> finish("已达到60秒上限，已请求停止采集；请确认系统屏幕共享指示已消失。");
     private final Runnable noFrames=() -> {
         long now=SystemClock.elapsedRealtime();
         String elapsed=waitingSince<0 || now<waitingSince ? "时间未知" : "约"+(now-waitingSince)+"毫秒";
-        finish("上次比较完成后（或启动后）"+elapsed+"没有完成新比较，采集已停止。请结合下方回调和处理耗时诊断；原因尚不确定。");
+        finish("上次比较完成后（或启动后）"+elapsed+"没有完成新比较，已请求停止采集；请确认系统屏幕共享指示已消失。请结合下方回调和处理耗时诊断；原因尚不确定。");
     };
     private final MediaProjection.Callback projectionCallback=new MediaProjection.Callback() {
         @Override public void onStop() { finish("系统已停止屏幕共享。"); }
@@ -72,7 +72,7 @@ public final class LiveCaptureService extends Service {
         if (intent==null || !START.equals(intent.getAction())) { stopSelf(startId); return START_NOT_STICKY; }
         session=intent.getLongExtra(SESSION,-1); config=LiveCaptureSession.INSTANCE.claim(session);
         if (config==null) { stopSelf(startId); return START_NOT_STICKY; }
-        started=true;
+        started=true; sessionStartedAt=SystemClock.elapsedRealtime();
         try {
             Intent consent;
             if (Build.VERSION.SDK_INT>=33) consent=intent.getParcelableExtra(CONSENT_DATA,Intent.class);
@@ -82,7 +82,11 @@ public final class LiveCaptureService extends Service {
             if (Build.VERSION.SDK_INT>=29) startForeground(NOTIFICATION,n,ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
             else startForeground(NOTIFICATION,n);
             final Intent data=consent;
-            if (!worker.post(() -> begin(data))) throw new IllegalStateException("worker stopped");
+            long elapsed=SystemClock.elapsedRealtime()-sessionStartedAt;
+            if (elapsed<0) throw new IllegalStateException("clock moved backwards");
+            // Include foreground-service startup in the 60s budget. The handler can still be delayed.
+            if (!worker.postDelayed(timeout,Math.max(0,LiveCaptureDeadline.SESSION_MS-elapsed)) ||
+                    !worker.post(() -> begin(data))) throw new IllegalStateException("worker stopped");
         } catch (RuntimeException ex) {
             LiveCaptureSession.INSTANCE.stop(session,"无法启动实时采集，检查系统授权与前台服务限制。",SystemClock.elapsedRealtime());
             worker.post(() -> finish("无法启动实时采集。"));
@@ -120,8 +124,10 @@ public final class LiveCaptureService extends Service {
             display=projection.createVirtualDisplay("LiveRecognitionPreview",d.width,d.height,metrics.densityDpi,
                     DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,reader.getSurface(),null,worker);
             if (display==null) throw new IllegalStateException("no display");
-            waitingSince=SystemClock.elapsedRealtime(); deadlines=new LiveCaptureDeadline(waitingSince);
-            if (!worker.postDelayed(timeout,60000) || !worker.postDelayed(noFrames,8000)) throw new IllegalStateException("timer");
+            waitingSince=SystemClock.elapsedRealtime(); deadlines=new LiveCaptureDeadline(sessionStartedAt,waitingSince);
+            // Startup can run past the queued timeout; never publish a late-started session.
+            if (stopIfExpired(deadlines.check(waitingSince))) return;
+            if (!worker.postDelayed(noFrames,8000)) throw new IllegalStateException("timer");
             LiveCaptureSession.INSTANCE.update(session,"屏幕共享已启动；等待新画面。",SystemClock.elapsedRealtime());
         } catch (RuntimeException ex) { finish("无法启动实时采集，系统可能拒绝授权或画面不可用。"); }
     }
@@ -168,7 +174,7 @@ public final class LiveCaptureService extends Service {
     private boolean stopIfExpired(LiveCaptureDeadline.Expiry expiry) {
         switch (expiry) {
             case NONE: return false;
-            case SESSION: finish("已达到60秒上限，屏幕采集已停止。"); return true;
+            case SESSION: finish("已达到60秒上限，已请求停止采集；请确认系统屏幕共享指示已消失。"); return true;
             case NO_COMPARISON: noFrames.run(); return true;
             default: finish("采集计时异常，已停止。"); return true;
         }
