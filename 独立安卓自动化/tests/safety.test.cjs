@@ -1050,6 +1050,7 @@ test('offline gradient grid is bounded numeric exploration and does not control 
  const core=read('java/com/paodao/safeprobe/SceneGradientGrid.java');
  const probe=fs.readFileSync(path.resolve(__dirname,'../tools/OfflineGradientProbe.java'),'utf8');
  assert.match(core,/MAX_SAMPLES=250_000/); assert.match(core,/Double\.NaN/);
+ assert.match(core,/firstNonzero/); assert.match(core,/firstMeanMagnitude/); assert.match(probe,/非零或幅度不证明纹理可靠/);
  assert.match(probe,/无梯度不可视为零分/); assert.match(probe,/不判断地点、准确率或授权动作/);
  for(const code of [core,probe]) assert.doesNotMatch(code,/android\.|dispatchGesture|ProbeService|RunCoordinator|MediaProjection|java\.net/);
 });

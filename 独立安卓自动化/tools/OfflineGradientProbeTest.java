@@ -22,6 +22,8 @@ public class OfflineGradientProbeTest {
         ByteArrayOutputStream out=new ByteArrayOutputStream(),err=new ByteArrayOutputStream();
         assertEquals(0,OfflineGradientProbe.run(new String[]{a,b,"0","0","8","8","1"},new PrintStream(out,true,"UTF-8"),new PrintStream(err,true,"UTF-8")));
         assertTrue(out.toString("UTF-8").contains("左上=不可用（无梯度）")); assertTrue(out.toString("UTF-8").contains("不判断地点"));
+        assertTrue(out.toString("UTF-8").contains("左上 梯度支持（来源/对照）：非零 4/4、0/4；平均幅度 20.0000/0.0000"));
+        assertTrue(out.toString("UTF-8").contains("非零或幅度不证明纹理可靠"));
         out.reset(); err.reset(); assertEquals(2,OfflineGradientProbe.run(new String[]{a,c,"0","0","8","8","1"},new PrintStream(out,true,"UTF-8"),new PrintStream(err,true,"UTF-8")));
         assertEquals(0,out.size()); assertTrue(err.toString("UTF-8").contains("完整像素相同"));
     }

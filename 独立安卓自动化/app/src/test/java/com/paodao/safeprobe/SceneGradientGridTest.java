@@ -49,4 +49,25 @@ public class SceneGradientGridTest {
         for (SceneGradientGrid.Cell c:cells) { assertTrue(c.available); assertEquals(1,c.intersection,0.000001); }
     }
 
+    @Test public void reportsRawSupportWithoutDeclaringWeakTextureReliable() {
+        int[] flat=new int[64]; Arrays.fill(flat,gray(50));
+        SceneGradientGrid.Grid first=SceneGradientGrid.sample(flat,8,8,0,0,8,8,1);
+        SceneGradientGrid.Grid second=SceneGradientGrid.sample(ramp(false,false,0),8,8,0,0,8,8,1);
+        SceneGradientGrid.Cell[] cells=SceneGradientGrid.intersections(first,second);
+        for (SceneGradientGrid.Cell c:cells) {
+            assertFalse(c.available); assertTrue(Double.isNaN(c.intersection));
+            assertEquals(4,c.firstSamples); assertEquals(4,c.secondSamples); assertEquals(0,c.firstNonzero); assertEquals(4,c.secondNonzero);
+            assertEquals(0,c.firstMeanMagnitude,0); assertEquals(20,c.secondMeanMagnitude,0.000001);
+        }
+        cells=SceneGradientGrid.intersections(second,first);
+        assertEquals(4,cells[0].firstNonzero); assertEquals(0,cells[0].secondNonzero);
+        assertEquals(20,cells[0].firstMeanMagnitude,0.000001); assertEquals(0,cells[0].secondMeanMagnitude,0);
+    }
+    @Test public void sampledSingleStepReportsSmallMagnitudeWithoutApplyingACutoff() {
+        int[] a=new int[64],b=new int[64];
+        for (int y=0;y<8;y++) for (int x=0;x<8;x++) { a[y*8+x]=gray(x); b[y*8+x]=gray(x+3); }
+        SceneGradientGrid.Cell[] cells=SceneGradientGrid.intersections(SceneGradientGrid.sample(a,8,8,0,0,8,8,1),SceneGradientGrid.sample(b,8,8,0,0,8,8,1));
+        for (SceneGradientGrid.Cell c:cells) { assertTrue(c.available); assertEquals(2,c.firstMeanMagnitude,0.000001); assertEquals(4,c.firstNonzero); }
+    }
+
 }
