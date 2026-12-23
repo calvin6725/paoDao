@@ -56,7 +56,7 @@ public final class ImageMatchActivity extends Activity {
     private RadioGroup selectionMode;
     private RadioButton selectTemplate, selectSearch;
     private CheckBox saveCandidateRegion;
-    private Button landmarkCompare,captureImage,landmarkAdd,landmarkGroupCompare,landmarkCommonCompare,landmarkGroupRemove,landmarkGroupClear,colorReferenceSet,colorReferenceCompare,colorReferenceClear,staticCandidateAdd,staticCandidateCompare,staticCandidateClear;
+    private Button landmarkCompare,captureImage,landmarkAdd,landmarkGroupCompare,landmarkCommonCompare,landmarkGroupRemove,landmarkGroupClear,colorReferenceSet,colorReferenceRoi,colorReferenceCompare,colorReferenceClear,staticCandidateAdd,staticCandidateCompare,staticCandidateClear;
     private Button chooseFrame,chooseTemplate,live,run,crop,exportTemplate,clearRegion,addScene,clearScenes,scanScenes,clearAudit,checkCoverage,removeScene,captureFrame,previewCandidate;
     private EditText left, top, right, bottom, threshold, cropLeft, cropTop, cropRight, cropBottom, sceneName,staticCandidateNote;
     private volatile boolean destroyed;
@@ -120,7 +120,10 @@ public final class ImageMatchActivity extends Activity {
         landmarkGroupClear.setOnClickListener(v -> { landmarkGroup.clear(); renderLandmarkGroup(); status.setText("已清空多区域实验，不影响普通模板候选。"); });
         colorReferenceStatus=new TextView(this); colorReferenceStatus.setText("颜色实验：尚无参考；只保存统计在本页内存，不保存截图。"); root.addView(colorReferenceStatus);
         colorReferenceSet=new Button(this); colorReferenceSet.setText("将当前画面设为颜色参考（中心区域）"); root.addView(colorReferenceSet);
-        colorReferenceSet.setOnClickListener(v -> setColorReference());
+        colorReferenceSet.setOnClickListener(v -> setColorReference(false));
+        colorReferenceRoi=new Button(this); colorReferenceRoi.setText("将搜索区域设为颜色参考（仅静态图）"); root.addView(colorReferenceRoi);
+        colorReferenceRoi.setOnClickListener(v -> setColorReference(true));
+        TextView colorRoiHelp=new TextView(this); colorRoiHelp.setText("自选颜色区域：先选画面，再选“搜索区域”并拖框或填写下方四个边界。右下不包含，步长固定为4；区域可能包含界面元素，不能证明出生点。"); root.addView(colorRoiHelp);
         colorReferenceCompare=new Button(this); colorReferenceCompare.setText("对照当前画面颜色分布（仅静态图）"); root.addView(colorReferenceCompare);
         colorReferenceCompare.setOnClickListener(v -> compareColorReference());
         colorReferenceClear=new Button(this); colorReferenceClear.setText("清空颜色参考"); root.addView(colorReferenceClear);
@@ -401,12 +404,22 @@ public final class ImageMatchActivity extends Activity {
         else colorReferenceStatus.setText("颜色参考："+colorReference.width+" × "+colorReference.height+"，区域 ("+colorReference.left+", "+colorReference.top+") 至 ("+
                 colorReference.right+", "+colorReference.bottom+")（右、下不包含），步长 "+colorReference.step+"，整体采样 "+colorReference.samples+"；网格分区从各自起点采样。仅内存。");
     }
-    private void setColorReference() {
+    private void setColorReference(boolean useSearchRegion) {
         if (frame==null) { status.setText("请先选择参考画面。"); return; }
-        final Image source=frame; busy(true); status.setText("正在统计参考画面中心颜色……");
+        final Image source=frame; DiagnosticMatchConfig selected=null;
+        if (useSearchRegion) {
+            try {
+                String l=left.getText().toString(),t=top.getText().toString(),r=right.getText().toString(),b=bottom.getText().toString();
+                if (l.isEmpty() || t.isEmpty() || r.isEmpty() || b.isEmpty()) throw new IllegalArgumentException("请先填写搜索区域的四个边界");
+                selected=DiagnosticMatchConfig.parse(l,t,r,b,"100",source.width,source.height,2,2);
+            } catch (IllegalArgumentException ex) { status.setText("未设置颜色参考："+ex.getMessage()+"；保留原参考。"); return; }
+        }
+        final DiagnosticMatchConfig bounds=selected;
+        busy(true); status.setText("正在统计参考画面颜色……");
         worker.execute(() -> {
             SceneColorGridReference result=null; String failure=null;
-            try { result=SceneColorGridReference.center(source.pixels,source.width,source.height); }
+            try { result=bounds==null ? SceneColorGridReference.center(source.pixels,source.width,source.height) :
+                    SceneColorGridReference.create(source.pixels,source.width,source.height,bounds.left,bounds.top,bounds.right,bounds.bottom,4); }
             catch (IllegalArgumentException ex) { failure=ex.getMessage(); }
             catch (RuntimeException ex) { failure="图片或计算异常"; }
             final SceneColorGridReference value=result; final String error=failure;
@@ -695,7 +708,7 @@ public final class ImageMatchActivity extends Activity {
         if (value) preview.cancelSelection();
         preview.setEnabled(!value); selectTemplate.setEnabled(!value); selectSearch.setEnabled(!value);
         chooseFrame.setEnabled(!value); chooseTemplate.setEnabled(!value); live.setEnabled(!value); captureFrame.setEnabled(!value); captureImage.setEnabled(!value); previewCandidate.setEnabled(!value); crop.setEnabled(!value);
-        exportTemplate.setEnabled(!value); clearRegion.setEnabled(!value); run.setEnabled(!value); landmarkCompare.setEnabled(!value); landmarkAdd.setEnabled(!value); landmarkGroupCompare.setEnabled(!value); landmarkCommonCompare.setEnabled(!value); landmarkGroupRemove.setEnabled(!value); landmarkGroupClear.setEnabled(!value); colorReferenceSet.setEnabled(!value); colorReferenceCompare.setEnabled(!value); colorReferenceClear.setEnabled(!value); staticCandidateAdd.setEnabled(!value); staticCandidateCompare.setEnabled(!value); staticCandidateClear.setEnabled(!value);
+        exportTemplate.setEnabled(!value); clearRegion.setEnabled(!value); run.setEnabled(!value); landmarkCompare.setEnabled(!value); landmarkAdd.setEnabled(!value); landmarkGroupCompare.setEnabled(!value); landmarkCommonCompare.setEnabled(!value); landmarkGroupRemove.setEnabled(!value); landmarkGroupClear.setEnabled(!value); colorReferenceSet.setEnabled(!value); colorReferenceRoi.setEnabled(!value); colorReferenceCompare.setEnabled(!value); colorReferenceClear.setEnabled(!value); staticCandidateAdd.setEnabled(!value); staticCandidateCompare.setEnabled(!value); staticCandidateClear.setEnabled(!value);
         addScene.setEnabled(!value); saveCandidateRegion.setEnabled(!value); removeScene.setEnabled(!value); templateToRemove.setEnabled(!value); clearScenes.setEnabled(!value); scanScenes.setEnabled(!value); clearAudit.setEnabled(!value); checkCoverage.setEnabled(!value); expectedScene.setEnabled(!value);
         for (EditText input : new EditText[]{left,top,right,bottom,threshold,cropLeft,cropTop,cropRight,cropBottom,sceneName,staticCandidateNote}) input.setEnabled(!value);
     }

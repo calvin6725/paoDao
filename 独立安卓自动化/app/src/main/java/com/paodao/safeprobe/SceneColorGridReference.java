@@ -33,6 +33,12 @@ public final class SceneColorGridReference {
         width=overall.width; height=overall.height; left=overall.left; top=overall.top;
         right=overall.right; bottom=overall.bottom; step=overall.step; samples=overall.samples;
     }
+    /** Manual static image region; left/top inclusive, right/bottom exclusive. No scene decision. */
+    public static SceneColorGridReference create(int[] source,int width,int height,int left,int top,int right,int bottom,int step) {
+        SceneColorReference overall=SceneColorReference.create(source,width,height,left,top,right,bottom,step);
+        SceneColorGrid.Grid grid=SceneColorGrid.sample(source,width,height,left,top,right,bottom,step);
+        return new SceneColorGridReference(overall,grid);
+    }
     /** Same fixed, unvalidated center region as the existing static color reference. */
     public static SceneColorGridReference center(int[] source,int width,int height) {
         SceneColorReference overall=SceneColorReference.center(source,width,height);

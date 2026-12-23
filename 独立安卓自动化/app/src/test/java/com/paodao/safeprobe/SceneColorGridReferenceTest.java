@@ -42,4 +42,28 @@ public class SceneColorGridReferenceTest {
         try { ra.compareSample(null); fail(); } catch (IllegalArgumentException expected) { }
     }
 
+    @Test public void customRegionMatchesStandaloneGridAndRetainsItsCoordinates() {
+        int w=32,h=24; java.util.Random rng=new java.util.Random(150); int[] source=new int[w*h],target=new int[w*h];
+        for (int i=0;i<source.length;i++) { source[i]=0xff000000|rng.nextInt(1<<24); target[i]=0xff000000|rng.nextInt(1<<24); }
+        SceneColorGridReference ref=SceneColorGridReference.create(source,w,h,4,3,28,19,4);
+        assertEquals(4,ref.left); assertEquals(3,ref.top); assertEquals(28,ref.right); assertEquals(19,ref.bottom); assertEquals(4,ref.step);
+        SceneColorGridReference.Comparison result=ref.compare(target,w,h);
+        double overall=SceneColorDistribution.intersection(SceneColorDistribution.sample(source,w,h,4,3,28,19,4),SceneColorDistribution.sample(target,w,h,4,3,28,19,4));
+        double[] cells=SceneColorGrid.intersections(SceneColorGrid.sample(source,w,h,4,3,28,19,4),SceneColorGrid.sample(target,w,h,4,3,28,19,4));
+        assertEquals(overall,result.overall,0); for (int i=0;i<4;i++) assertEquals(cells[i],result.cell(i),0);
+        try { ref.compare(source,w,h); fail(); } catch (IllegalArgumentException expected) { assertTrue(expected.getMessage().contains("来源")); }
+        try { ref.compare(target,h,w); fail(); } catch (IllegalArgumentException expected) { assertTrue(expected.getMessage().contains("尺寸")); }
+    }
+    @Test public void rejectsInvalidOrOversizedCustomRegionsAndMismatchedSamples() {
+        int[] source=new int[100]; Arrays.fill(source,0xff00ff00); int[] target=source.clone(); target[0]=0xff0000ff;
+        for (int[] box:new int[][]{{-1,0,8,8},{1,1,2,8},{0,0,11,8},{1,1,1,8}}) {
+            try { SceneColorGridReference.create(source,10,10,box[0],box[1],box[2],box[3],1); fail(); } catch (IllegalArgumentException expected) { }
+        }
+        SceneColorGridReference a=SceneColorGridReference.create(source,10,10,0,0,8,8,2);
+        SceneColorGridReference b=SceneColorGridReference.create(source,10,10,1,0,9,8,2);
+        try { b.compareSample(a.sampleTarget(target,10,10)); fail(); } catch (IllegalArgumentException expected) { assertTrue(expected.getMessage().contains("配置")); }
+        int[] large=new int[1000*1000]; Arrays.fill(large,0xff000000);
+        try { SceneColorGridReference.create(large,1000,1000,0,0,1000,1000,1); fail(); } catch (IllegalArgumentException expected) { assertTrue(expected.getMessage().contains("超限")); }
+    }
+
 }

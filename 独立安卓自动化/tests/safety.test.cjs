@@ -912,9 +912,12 @@ test('manual Android color reference stays local, bounded and separate from scen
  const grid=read('java/com/paodao/safeprobe/SceneColorGridReference.java');
  assert.match(ui,/SceneColorGridReference\.center\(source\.pixels,source\.width,source\.height\)/);
  assert.match(ui,/reference\.compare\(target\.pixels,target\.width,target\.height\)/);
- for (const button of ['colorReferenceSet','colorReferenceCompare','colorReferenceClear']) assert.match(ui,new RegExp(button+'\\.setEnabled\\(!value\\)'));
+ for (const button of ['colorReferenceSet','colorReferenceRoi','colorReferenceCompare','colorReferenceClear']) assert.match(ui,new RegExp(button+'\\.setEnabled\\(!value\\)'));
  assert.match(ui,/不判断地点，不参与实时识别或动作/);
  assert.match(grid,/SceneColorGrid\.intersections/); assert.match(ui,/result\.cell\(3\)/);
+ assert.match(ui,/SceneColorGridReference\.create\(source\.pixels,source\.width,source\.height,bounds\.left/);
+ assert.match(ui,/if \(l\.isEmpty\(\) \|\| t\.isEmpty\(\) \|\| r\.isEmpty\(\) \|\| b\.isEmpty\(\)\)/);
+ assert.doesNotMatch(read('java/com/paodao/safeprobe/FrameRecognition.java'),/SceneColorGridReference/);
  assert.doesNotMatch(grid,/android\.|dispatchGesture|MediaProjection|java\.net/);
  assert.match(reference,/source\.equals\(key\)/); assert.doesNotMatch(reference,/android\.|dispatchGesture|MediaProjection|java\.net/);
 });
