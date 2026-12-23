@@ -12,6 +12,8 @@ public final class OfflineLootRehearsal {
     public Outcome outcome() { return outcome; }
     public String reason() { return reason; }
     private void fail(String why) { outcome=null; state=State.STOPPED; reason=why; }
+    /** Ends an unfinished synthetic subflow when its parent stops; completed results remain historical. */
+    void stopForParent() { if (state!=State.DONE && state!=State.STOPPED) fail("PARENT_STOPPED"); }
     /** Invalid ordering fails closed; a completed or stopped instance never starts another point. */
     public void event(Event event) {
         if (state==State.STOPPED) return;

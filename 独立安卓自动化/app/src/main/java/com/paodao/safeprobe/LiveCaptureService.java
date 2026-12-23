@@ -15,6 +15,7 @@ import android.media.Image;
 import android.media.ImageReader;
 import android.media.projection.MediaProjection;
 import android.media.projection.MediaProjectionManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
@@ -57,13 +58,20 @@ public final class LiveCaptureService extends Service {
     @Override public int onStartCommand(Intent intent,int flags,int startId) {
         if (intent!=null && STOP.equals(intent.getAction())) {
             long token=intent.getLongExtra(SESSION,-1);
-            if (token==session && started) { LiveCaptureSession.INSTANCE.stop(token,"用户从通知停止了屏幕采集。",SystemClock.elapsedRealtime()); worker.post(() -> finish("用户从通知停止了屏幕采集。")); }
-            else if (!started) stopSelf();
+            if (token==session && started) { LiveCaptureSession.INSTANCE.stop(token,"已请求从通知停止采集；请确认系统屏幕共享指示已消失。",SystemClock.elapsedRealtime()); worker.post(() -> finish("已请求从通知停止采集；请确认系统屏幕共享指示已消失。")); }
+            else if (!started) stopSelf(startId);
             return START_NOT_STICKY;
         }
-        if (started || intent==null || !START.equals(intent.getAction())) { if (!started) stopSelf(); return START_NOT_STICKY; }
+        if (started) {
+            if (intent!=null && START.equals(intent.getAction())) {
+                long requested=intent.getLongExtra(SESSION,-1);
+                LiveCaptureSession.INSTANCE.rejectOverlappingStart(session,requested,SystemClock.elapsedRealtime());
+            }
+            return START_NOT_STICKY;
+        }
+        if (intent==null || !START.equals(intent.getAction())) { stopSelf(startId); return START_NOT_STICKY; }
         session=intent.getLongExtra(SESSION,-1); config=LiveCaptureSession.INSTANCE.claim(session);
-        if (config==null) { stopSelf(); return START_NOT_STICKY; }
+        if (config==null) { stopSelf(startId); return START_NOT_STICKY; }
         started=true;
         try {
             Intent consent;
@@ -84,7 +92,10 @@ public final class LiveCaptureService extends Service {
     private Notification notification() {
         NotificationManager m=(NotificationManager)getSystemService(NOTIFICATION_SERVICE);
         m.createNotificationChannel(new NotificationChannel(CHANNEL,"实时屏幕识别诊断",NotificationManager.IMPORTANCE_LOW));
-        Intent stop=new Intent(this,LiveCaptureService.class).setAction(STOP).putExtra(SESSION,session);
+        // PendingIntent identity ignores extras; give each notification its own local data identity.
+        Intent stop=new Intent(this,LiveCaptureService.class).setAction(STOP)
+                .setData(new Uri.Builder().scheme("paodao-live").authority("stop").appendPath(Long.toString(session)).build())
+                .putExtra(SESSION,session);
         PendingIntent action=PendingIntent.getService(this,1,stop,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Builder(this,CHANNEL).setSmallIcon(android.R.drawable.ic_menu_camera)
                 .setContentTitle("正在采集屏幕用于识别诊断")
@@ -142,19 +153,15 @@ public final class LiveCaptureService extends Service {
             long processingEnd=SystemClock.elapsedRealtime();
             // The worker may have been busy past a timer deadline. Do not publish or refresh a late result.
             if (stopIfExpired(deadlines.completed(processingEnd))) return;
-            LiveCaptureSession.INSTANCE.frameResult(session,r,stamp/1000000L);
-            LiveCaptureSession.INSTANCE.comparisonCompleted(session,processingEnd-processingStart);
+            if (!LiveCaptureSession.INSTANCE.publishCompleted(session,r,stamp/1000000L,processingEnd-processingStart,processingEnd)) {
+                finish("采集会话已结束或比较结果无法发布。"); return;
+            }
             if (r.state==FrameRecognition.State.CLOCK_FAILED) { finish("采集时钟异常，已停止。"); return; }
             waitingSince=processingEnd;
-            worker.removeCallbacks(noFrames); worker.postDelayed(noFrames,8000);
-            String text;
-            if (r.state==FrameRecognition.State.STABLE) text="最近一次连续三帧候选："+r.stable.scene;
-            else if (r.state==FrameRecognition.State.COLLECTING) text="候选尚未稳定，正在等待后续画面。";
-            else if (r.candidate==SceneCandidatePreview.State.CONFLICT) text="候选冲突，无法判断。";
-            else if (r.candidate==SceneCandidatePreview.State.UNKNOWN) text="画面没有匹配已添加的模板。";
-            else text="画面或匹配无效、过期或计算量超限。";
-            String stableScene=r.state==FrameRecognition.State.STABLE && r.stable!=null ? r.stable.scene : null;
-            LiveCaptureSession.INSTANCE.publishRecognition(session,text+"（仅供人工核对，不执行动作）",stableScene,SystemClock.elapsedRealtime());
+            worker.removeCallbacks(noFrames);
+            if (!worker.postDelayed(noFrames,8000)) {
+                finish("无法安排无新比较超时检查，已请求停止采集；请确认系统共享指示已消失。"); return;
+            }
         } catch (RuntimeException ex) { finish("读取或比较画面失败，采集已停止。"); }
         finally { if (image!=null) image.close(); }
     }
@@ -184,11 +191,15 @@ public final class LiveCaptureService extends Service {
         stopSelf();
     }
     @Override public void onTaskRemoved(Intent intent) {
-        LiveCaptureSession.INSTANCE.stop(session,"任务已关闭，采集已停止。",SystemClock.elapsedRealtime());
-        worker.post(() -> finish("任务已关闭，采集已停止。")); super.onTaskRemoved(intent);
+        LiveCaptureSession.INSTANCE.stop(session,"任务已关闭，已请求停止采集；请确认系统屏幕共享指示已消失。",SystemClock.elapsedRealtime());
+        worker.post(() -> finish("任务已关闭，已请求停止采集；请确认系统屏幕共享指示已消失。")); super.onTaskRemoved(intent);
     }
     @Override public void onDestroy() {
-        LiveCaptureSession.INSTANCE.stop(session,"采集服务已结束。",SystemClock.elapsedRealtime());
-        worker.post(() -> { finish("采集服务已结束。"); thread.quitSafely(); }); super.onDestroy();
+        LiveCaptureSession.INSTANCE.stop(session,"采集服务正在结束；请确认系统屏幕共享指示已消失。",SystemClock.elapsedRealtime());
+        worker.post(() -> {
+            finish("采集服务正在结束；请确认系统屏幕共享指示已消失。");
+            LiveCaptureSession.INSTANCE.serviceCleanupFinished(session);
+            thread.quitSafely();
+        }); super.onDestroy();
     }
 }

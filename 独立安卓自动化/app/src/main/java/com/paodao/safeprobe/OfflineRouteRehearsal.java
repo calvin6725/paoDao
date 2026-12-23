@@ -39,7 +39,13 @@ public final class OfflineRouteRehearsal {
     private boolean terminal() {
         return session.phase()==OfflineRunSession.Phase.SAFE_STOP || session.phase()==OfflineRunSession.Phase.EARLY_EXIT_REVIEW || session.phase()==OfflineRunSession.Phase.DONE;
     }
-    private void syncStop() { if (terminal()) { activeId=null; steps.stop(); } }
+    private void syncStop() {
+        if (terminal()) {
+            activeId=null; steps.stop();
+            if (loot!=null) loot.stopForParent();
+            if (exit!=null) exit.stopForParent();
+        }
+    }
     /** Explicitly rehearse one pre-route phase, never makes a real preflight check. */
     public void advance(OfflineRunSession.Phase from,boolean confirmed,SafetyDecision.Observation observation) {
         session.step(event(OfflineRunSession.EventType.ADVANCE,from,null,confirmed,null),observation); syncStop();
@@ -128,5 +134,5 @@ public final class OfflineRouteRehearsal {
         }
         session.step(event(OfflineRunSession.EventType.RESULT,null,null,evidenceSimulatedVerified,outcome),observation); syncStop();
     }
-    public void stop() { steps.stop(); activeId=null; session.step(event(OfflineRunSession.EventType.STOP,null,null,null,null),null); }
+    public void stop() { session.step(event(OfflineRunSession.EventType.STOP,null,null,null,null),null); syncStop(); }
 }

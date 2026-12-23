@@ -9,6 +9,8 @@ public final class OfflineExitRehearsal {
     public State state() { return state; }
     public String reason() { return reason; }
     private void fail(String why) { state=State.STOPPED; reason=why; }
+    /** Ends an unfinished synthetic subflow when its parent stops; completed results remain historical. */
+    void stopForParent() { if (state!=State.DONE && state!=State.STOPPED) fail("PARENT_STOPPED"); }
     /** All evidence is manually assumed. Successful simulation is not settlement. */
     public void event(Event event) {
         if (state==State.STOPPED) return;

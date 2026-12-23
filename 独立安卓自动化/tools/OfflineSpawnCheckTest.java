@@ -79,4 +79,27 @@ public class OfflineSpawnCheckTest {
         cfg=config("T\t<unlabeled>\tsource.png\t0\t0\t1\t1\nV\tA\tunknown.png\n");
         assertEquals(2,OfflineSpawnCheck.run(new String[]{cfg.toString(),"100"},new PrintStream(out),new PrintStream(err)));
     }
+    @Test public void contradictoryLabelsForIdenticalPixelsAreExcludedInAnyOrder() throws Exception {
+        image("sourceA.png",3,2,0xffffff,0); image("sourceB.png",3,2,0xff0000,0);
+        image("same1.png",3,2,0xffffff,0x00ff00); image("same2.png",3,2,0xffffff,0x00ff00);
+        image("independent.png",3,2,0,0xffff00);
+        String prefix="T\tA\tsourceA.png\t0\t0\t1\t1\nT\tB\tsourceB.png\t0\t0\t1\t1\n";
+        String[] variants={"V\tA\tsame1.png\nV\tB\tsame2.png\n", "V\tB\tsame2.png\nV\tA\tsame1.png\n", "V\t<none>\tsame1.png\nV\tA\tsame2.png\n"};
+        for (String conflict:variants) {
+            Path cfg=config(prefix+conflict+"V\t<unlabeled>\tsame1.png\nV\t<none>\tindependent.png\n");
+            ByteArrayOutputStream out=new ByteArrayOutputStream(),err=new ByteArrayOutputStream();
+            assertEquals(0,OfflineSpawnCheck.run(new String[]{cfg.toString(),"100"},new PrintStream(out),new PrintStream(err)));
+            String text=out.toString("UTF-8");
+            assertTrue(text.contains("标签冲突跳过=3")); assertTrue(text.contains("已记录=1"));
+            assertTrue(text.contains("正确场景=0，正确排除=1")); assertFalse(text.contains("人工标注=A；"));
+        }
+    }
+    @Test public void unlabeledDuplicateAloneDoesNotCreateAConflictingIdentity() throws Exception {
+        image("source.png",2,2,0xffffff,0); image("other.png",2,2,0xffffff,0xff0000);
+        Path cfg=config("T\tA\tsource.png\t0\t0\t1\t1\nV\tA\tother.png\nV\t<unlabeled>\tother.png\n");
+        ByteArrayOutputStream out=new ByteArrayOutputStream();
+        assertEquals(0,OfflineSpawnCheck.run(new String[]{cfg.toString(),"100"},new PrintStream(out),new PrintStream(new ByteArrayOutputStream())));
+        assertTrue(out.toString("UTF-8").contains("标签冲突跳过=0"));
+        assertTrue(out.toString("UTF-8").contains("正确场景=1"));
+    }
 }

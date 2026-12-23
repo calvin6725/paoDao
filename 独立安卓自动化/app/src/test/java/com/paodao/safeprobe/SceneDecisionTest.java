@@ -42,4 +42,27 @@ public class SceneDecisionTest {
             assertEquals(SceneDecision.State.INVALID_EVIDENCE,r.state); assertNull(r.scene);
         }
     }
+    @Test public void invalidEvidenceTakesPriorityOverConflictRegardlessOfOrder() {
+        java.util.Set<String> expected=new java.util.HashSet<>(Arrays.asList("a","b","c"));
+        for (TemplateMatcher.Status conflict : Arrays.asList(TemplateMatcher.Status.AMBIGUOUS,TemplateMatcher.Status.MATCH)) {
+            SceneDecision.Evidence a=e("a",conflict,100),b=e("b",TemplateMatcher.Status.MATCH,100);
+            for (SceneDecision.Evidence invalid : Arrays.asList(e("c",TemplateMatcher.Status.STALE,100),
+                    e("c",TemplateMatcher.Status.TOO_EXPENSIVE,100),e("c",TemplateMatcher.Status.MATCH,101),
+                    e("b",TemplateMatcher.Status.NO_MATCH,100),e("c",null,100))) {
+                for (java.util.List<SceneDecision.Evidence> list:Arrays.asList(Arrays.asList(a,b,invalid),Arrays.asList(invalid,b,a),Arrays.asList(b,invalid,a))) {
+                    SceneDecision.Result result=SceneDecision.decide(expected,list,200,100);
+                    assertEquals(SceneDecision.State.INVALID_EVIDENCE,result.state); assertNull(result.scene);
+                }
+            }
+        }
+    }
+    @Test public void validConflictStillWinsOverSingleCandidateInAnyOrder() {
+        java.util.Set<String> expected=new java.util.HashSet<>(Arrays.asList("a","b"));
+        SceneDecision.Evidence a=e("a",TemplateMatcher.Status.AMBIGUOUS,100), b=e("b",TemplateMatcher.Status.MATCH,100);
+        for (java.util.List<SceneDecision.Evidence> list:Arrays.asList(Arrays.asList(a,b),Arrays.asList(b,a))) {
+            SceneDecision.Result result=SceneDecision.decide(expected,list,200,100);
+            assertEquals(SceneDecision.State.CONFLICT,result.state); assertNull(result.scene);
+        }
+    }
+
 }

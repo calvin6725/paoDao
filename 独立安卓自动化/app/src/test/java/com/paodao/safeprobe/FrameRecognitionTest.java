@@ -109,4 +109,14 @@ public class FrameRecognitionTest {
         assertEquals(FrameRecognition.State.CLOCK_FAILED,p.accept(1,10,new int[]{WHITE},1,1,false).state);
         assertEquals(FrameRecognition.State.CLOCK_FAILED,p.snapshot().state);
     }
+    @Test public void expiredUnknownCandidateIsDescribedAsInvalidNotNoMatch() {
+        final int[] calls={0};
+        OfflineSceneScanner.Clock delayed=()->calls[0]++<4 ? 100 : 1201;
+        FrameRecognition p=new FrameRecognition(1,1,java.util.Collections.singletonList(template("white",WHITE)),delayed);
+        FrameRecognition.Result r=p.accept(1,100,new int[]{RED},1,1,false);
+        assertEquals(SceneCandidatePreview.State.UNKNOWN,r.candidate);
+        assertEquals(FrameRecognition.State.INVALID,r.state);
+        String text=LiveCaptureSession.comparisonDescription(r.state,r.candidate,null);
+        assertTrue(text.contains("无效")); assertFalse(text.contains("没有匹配"));
+    }
 }

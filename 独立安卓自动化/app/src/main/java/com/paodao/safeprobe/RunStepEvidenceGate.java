@@ -9,7 +9,7 @@ public final class RunStepEvidenceGate {
     public enum Evidence { MOVE_ANCHOR, SEARCH_EMPTY, SEARCH_FOUND, PICKUP_VERIFIED, EXIT_PROGRESS, EXIT_SETTLED, UNKNOWN }
     public static final class Ticket { private Ticket() { } }
     private final Kind kind; private final String expectedBefore,expectedAfter; private final long timeoutMs;
-    private State state=State.READY; private Ticket active; private long beforeFrame=-1,lastFrame=-1,lastTime=-1,deadline=-1,callbackTime=-1;
+    private State state=State.READY; private Ticket active; private long beforeFrame=-1,lastFrame=-1,lastCaptured=-1,lastTime=-1,deadline=-1,callbackTime=-1;
     private String reason; private Evidence outcome;
     public RunStepEvidenceGate(Kind kind,String expectedBefore,String expectedAfter,long timeoutMs) {
         if (kind==null || !valid(expectedBefore) || !valid(expectedAfter) || timeoutMs<1 || timeoutMs>30000)
@@ -49,7 +49,7 @@ public final class RunStepEvidenceGate {
                 !fresh(before,now) || !expectedBefore.equals(before.scene) || now>Long.MAX_VALUE-timeoutMs) {
             halt("BEFORE_UNCERTAIN"); return null;
         }
-        beforeFrame=before.frameId; lastFrame=before.frameId; deadline=now+timeoutMs;
+        beforeFrame=before.frameId; lastFrame=before.frameId; lastCaptured=before.capturedMs; deadline=now+timeoutMs;
         active=new Ticket(); state=State.WAIT_SUBMISSION; return active;
     }
     /** Records only whether an external adapter accepted the request; no real adapter is wired here. */
@@ -67,17 +67,19 @@ public final class RunStepEvidenceGate {
         callbackTime=now; state=State.WAIT_EVIDENCE; return true;
     }
     /** A later fresh stable sequence and independently supplied evidence are required; no action is performed.
-     * The source must start a new stability streak after callback; otherwise earlier frames are rejected. */
+     * The source must start a new stability streak after callback; settlement must also start after the
+     * latest accepted exit-progress frame. Supplied labels and frame provenance are not authenticated. */
     public boolean verify(Ticket ticket,SceneStability.Result after,Evidence evidence,long now,SafetyDecision.Observation observation) {
         if (ticket==null || ticket!=active || state!=State.WAIT_EVIDENCE) return false;
         if (!checkTime(now) || !safe(observation,kind==Kind.EXIT && evidence==Evidence.EXIT_SETTLED)) return false;
         String expectedScene=(kind==Kind.EXIT && evidence==Evidence.EXIT_PROGRESS) ? expectedBefore : expectedAfter;
         if (!Boolean.TRUE.equals(observation.touchIdle) || !Boolean.TRUE.equals(observation.anchorVerified) ||
-                !fresh(after,now) || after.frameId<=lastFrame || after.frameId<=beforeFrame || after.firstCapturedMs<=callbackTime ||
+                !fresh(after,now) || after.frameId<=lastFrame || after.frameId<=beforeFrame || after.capturedMs<=lastCaptured || after.firstCapturedMs<=callbackTime ||
+                (kind==Kind.EXIT && evidence==Evidence.EXIT_SETTLED && after.firstCapturedMs<=lastCaptured) ||
                 !expectedScene.equals(after.scene) || evidence==null || evidence==Evidence.UNKNOWN) {
             halt("AFTER_UNCERTAIN"); return false;
         }
-        lastFrame=after.frameId;
+        lastFrame=after.frameId; lastCaptured=after.capturedMs;
         if (kind==Kind.EXIT && evidence==Evidence.EXIT_PROGRESS) return false; // countdown is not settlement
         boolean matches=(kind==Kind.MOVE && evidence==Evidence.MOVE_ANCHOR) ||
                 (kind==Kind.SEARCH && (evidence==Evidence.SEARCH_EMPTY || evidence==Evidence.SEARCH_FOUND)) ||

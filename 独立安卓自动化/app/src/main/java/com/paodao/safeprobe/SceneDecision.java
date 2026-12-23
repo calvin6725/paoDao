@@ -27,7 +27,7 @@ public final class SceneDecision {
         if (expected == null || expected.isEmpty() || expected.size() > 32 || evidence == null ||
                 evidence.size() != expected.size() || now < 0 || maxAgeMs < 1 || maxAgeMs > 5000)
             return reject(State.INVALID_EVIDENCE);
-        Set<String> names=new HashSet<>(); String match=null; long frame=-1;
+        Set<String> names=new HashSet<>(); String match=null; boolean conflict=false; long frame=-1;
         for (Evidence e : evidence) {
             if (e == null || e.scene == null || e.scene.trim().isEmpty() || !e.scene.equals(e.scene.trim()) ||
                     e.scene.length() > 64 || e.status == null || e.capturedAt < 0 || e.capturedAt > now ||
@@ -37,12 +37,13 @@ public final class SceneDecision {
             else if (frame != e.capturedAt) return reject(State.INVALID_EVIDENCE);
             if (e.status == TemplateMatcher.Status.STALE || e.status == TemplateMatcher.Status.TOO_EXPENSIVE)
                 return reject(State.INVALID_EVIDENCE);
-            if (e.status == TemplateMatcher.Status.AMBIGUOUS) return reject(State.CONFLICT);
+            if (e.status == TemplateMatcher.Status.AMBIGUOUS) conflict=true;
             if (e.status == TemplateMatcher.Status.MATCH) {
-                if (match != null) return reject(State.CONFLICT);
-                match=e.scene;
+                if (match != null) conflict=true;
+                else match=e.scene;
             }
         }
+        if (conflict) return reject(State.CONFLICT);
         return match == null ? reject(State.UNKNOWN) : new Result(State.OBSERVED_SINGLE_CANDIDATE,match);
     }
 }

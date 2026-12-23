@@ -22,7 +22,6 @@ import android.widget.RadioButton;
 import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -35,7 +34,7 @@ import java.util.concurrent.Executors;
 
 /** Manual, disposable diagnostics; can receive one explicitly captured in-process frame. */
 public final class ImageMatchActivity extends Activity {
-    private static final int FRAME=11, TEMPLATE=12, EXPORT_TEMPLATE=13, CAPTURE_FRAME=14, MAX_BYTES=8*1024*1024, MAX_PIXELS=2_000_000;
+    private static final int FRAME=11, TEMPLATE=12, EXPORT_TEMPLATE=13, CAPTURE_FRAME=14, CAPTURE_IMAGE=15, MAX_BYTES=8*1024*1024, MAX_PIXELS=2_000_000;
     private static final class Image {
         final int[] pixels; final int width,height;
         final OfflineAuditSession.SampleKey sample,source;
@@ -46,15 +45,20 @@ public final class ImageMatchActivity extends Activity {
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private final OfflineTemplateBank bank=new OfflineTemplateBank();
     private final OfflineAuditSession audit=new OfflineAuditSession();
+    private final LandmarkGroup landmarkGroup=new LandmarkGroup();
+    private final StaticCandidateComparison staticCandidates=new StaticCandidateComparison();
     private Image frame,template;
-    private TextView status, selection, bankStatus, auditStatus,coverageStatus,auditBreakdown;
+    private LandmarkPatch landmarkPatch;
+    private SceneColorGridReference colorReference;
+    private TextView status, selection, bankStatus, auditStatus,coverageStatus,auditBreakdown,landmarkGroupStatus,colorReferenceStatus,staticCandidateStatus;
     private Spinner expectedScene,templateToRemove;
     private DiagnosticPreview preview;
     private RadioGroup selectionMode;
     private RadioButton selectTemplate, selectSearch;
     private CheckBox saveCandidateRegion;
-    private Button chooseFrame,chooseTemplate,run,crop,exportTemplate,clearRegion,addScene,clearScenes,scanScenes,clearAudit,checkCoverage,removeScene,captureFrame,previewCandidate;
-    private EditText left, top, right, bottom, threshold, cropLeft, cropTop, cropRight, cropBottom, sceneName;
+    private Button landmarkCompare,captureImage,landmarkAdd,landmarkGroupCompare,landmarkCommonCompare,landmarkGroupRemove,landmarkGroupClear,colorReferenceSet,colorReferenceCompare,colorReferenceClear,staticCandidateAdd,staticCandidateCompare,staticCandidateClear;
+    private Button chooseFrame,chooseTemplate,live,run,crop,exportTemplate,clearRegion,addScene,clearScenes,scanScenes,clearAudit,checkCoverage,removeScene,captureFrame,previewCandidate;
+    private EditText left, top, right, bottom, threshold, cropLeft, cropTop, cropRight, cropBottom, sceneName,staticCandidateNote;
     private volatile boolean destroyed;
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -62,8 +66,10 @@ public final class ImageMatchActivity extends Activity {
         TextView help=new TextView(this);
         help.setText("离线图片诊断：手动选择一张画面图和一张模板图。本页只比较手选图片或采集页手动传入的单帧，不主动截图、不自动保存图片、不触发动作。请选择可信本地文件，系统文件提供方可能使用网络。图片需不透明；关闭或旋转页面后需重新选择。结果坐标是图片像素，不是设备触控坐标。按文件像素方向读取，不自动旋转；可调阈值仅供实验，不能证明游戏识别可靠。"); root.addView(help);
         chooseFrame=new Button(this); chooseFrame.setText("选择画面图"); root.addView(chooseFrame);
+        captureImage=new Button(this); captureImage.setText("采集单帧作为画面图（需系统授权）"); root.addView(captureImage);
+        captureImage.setOnClickListener(v -> startActivityForResult(new Intent(this,CaptureProbeActivity.class).putExtra("return_capture",true),CAPTURE_IMAGE));
         captureFrame=new Button(this); captureFrame.setText("采集单帧并显示候选（需系统授权）"); root.addView(captureFrame);
-        Button live=new Button(this); live.setText("实时采集并显示候选（需模板及系统授权）"); root.addView(live);
+        live=new Button(this); live.setText("实时采集并显示候选（需模板及系统授权）"); root.addView(live);
         live.setOnClickListener(v -> startLiveCapture());
         previewCandidate=new Button(this); previewCandidate.setText("显示当前画面的候选（不需标注）"); root.addView(previewCandidate);
         chooseTemplate=new Button(this); chooseTemplate.setText("选择模板图"); root.addView(chooseTemplate);
@@ -89,6 +95,45 @@ public final class ImageMatchActivity extends Activity {
             }
         });
         crop=new Button(this); crop.setText("从画面裁剪模板"); root.addView(crop);
+        TextView landmarkHelp=new TextView(this);
+        landmarkHelp.setText("亮度归一化实验：先从来源图裁剪模板，再选择同尺寸的另一张画面，点击下方按钮。仅比较原位置附近4像素，显示分数，不判断地点、不操作游戏。图片需自行确认身份与独立性。"); root.addView(landmarkHelp);
+        landmarkCompare=new Button(this); landmarkCompare.setText("亮度归一化对照（仅静态图）"); root.addView(landmarkCompare);
+        landmarkCompare.setOnClickListener(v -> compareLandmark());
+        landmarkGroupStatus=new TextView(this); landmarkGroupStatus.setText("多区域实验：0/4 块，仅内存。请从同一来源图添加不重叠区域。"); root.addView(landmarkGroupStatus);
+        landmarkAdd=new Button(this); landmarkAdd.setText("将当前裁剪块加入多区域实验"); root.addView(landmarkAdd);
+        landmarkAdd.setOnClickListener(v -> {
+            try {
+                landmarkGroup.add(landmarkPatch); renderLandmarkGroup();
+                status.setText("已添加实验区域；结果不代表地点或操作许可。");
+            } catch (IllegalArgumentException e) { status.setText(e.getMessage()+"；未添加。"); }
+        });
+        landmarkGroupCompare=new Button(this); landmarkGroupCompare.setText("对当前画面做多区域静态对照"); root.addView(landmarkGroupCompare);
+        landmarkGroupCompare.setOnClickListener(v -> compareLandmarkGroup());
+        landmarkCommonCompare=new Button(this); landmarkCommonCompare.setText("共同平移静态对照（范围128，步长8）"); root.addView(landmarkCommonCompare);
+        landmarkCommonCompare.setOnClickListener(v -> compareCommonShift());
+        landmarkGroupRemove=new Button(this); landmarkGroupRemove.setText("撤销最后加入的区域"); root.addView(landmarkGroupRemove);
+        landmarkGroupRemove.setOnClickListener(v -> {
+            boolean removed=landmarkGroup.removeLast(); renderLandmarkGroup();
+            status.setText(removed ? "已撤销最后加入的区域；请重新对照，旧结果已失效。" : "没有可撤销的区域。");
+        });
+        landmarkGroupClear=new Button(this); landmarkGroupClear.setText("清空多区域实验"); root.addView(landmarkGroupClear);
+        landmarkGroupClear.setOnClickListener(v -> { landmarkGroup.clear(); renderLandmarkGroup(); status.setText("已清空多区域实验，不影响普通模板候选。"); });
+        colorReferenceStatus=new TextView(this); colorReferenceStatus.setText("颜色实验：尚无参考；只保存统计在本页内存，不保存截图。"); root.addView(colorReferenceStatus);
+        colorReferenceSet=new Button(this); colorReferenceSet.setText("将当前画面设为颜色参考（中心区域）"); root.addView(colorReferenceSet);
+        colorReferenceSet.setOnClickListener(v -> setColorReference());
+        colorReferenceCompare=new Button(this); colorReferenceCompare.setText("对照当前画面颜色分布（仅静态图）"); root.addView(colorReferenceCompare);
+        colorReferenceCompare.setOnClickListener(v -> compareColorReference());
+        colorReferenceClear=new Button(this); colorReferenceClear.setText("清空颜色参考"); root.addView(colorReferenceClear);
+        colorReferenceClear.setOnClickListener(v -> { colorReference=null; renderColorReference(); status.setText("已清空颜色参考；不影响其他模板或候选。"); });
+        staticCandidateStatus=new TextView(this); staticCandidateStatus.setText("多候选静态实验：0/4。先从当前画面加入至少两块区域，再添加候选；编号按添加顺序，需自行记录地点。"); root.addView(staticCandidateStatus);
+        staticCandidateNote=new EditText(this); staticCandidateNote.setSingleLine(true);
+        staticCandidateNote.setHint("候选人工备注（可留空，最多40字）"); staticCandidateNote.setFilters(new InputFilter[]{new InputFilter.LengthFilter(40)}); root.addView(staticCandidateNote);
+        staticCandidateAdd=new Button(this); staticCandidateAdd.setText("用当前画面及区域添加实验候选"); root.addView(staticCandidateAdd);
+        staticCandidateAdd.setOnClickListener(v -> addStaticCandidate());
+        staticCandidateCompare=new Button(this); staticCandidateCompare.setText("对当前画面对照全部实验候选"); root.addView(staticCandidateCompare);
+        staticCandidateCompare.setOnClickListener(v -> compareStaticCandidates());
+        staticCandidateClear=new Button(this); staticCandidateClear.setText("清空实验候选（不清空选区）"); root.addView(staticCandidateClear);
+        staticCandidateClear.setOnClickListener(v -> { staticCandidates.clear(); renderStaticCandidates(); status.setText("已清空实验候选，不影响原有模板和选区。"); });
         exportTemplate=new Button(this); exportTemplate.setText("导出当前模板为 PNG"); root.addView(exportTemplate);
         exportTemplate.setOnClickListener(v -> confirmExport());
         TextView roiHelp=new TextView(this); roiHelp.setText("搜索区域：全留空搜索整张画面；或填写左、上、右、下像素边界（右、下不包含）。缩小区域可减少计算。匹配位置仅在所选区域内唯一。"); root.addView(roiHelp);
@@ -189,22 +234,27 @@ public final class ImageMatchActivity extends Activity {
             else status.setText("未接收采集画面；原画面和候选未更改。");
             return;
         }
+        if (request==CAPTURE_IMAGE) {
+            if (result==RESULT_OK && data!=null) acceptCapture(data.getLongExtra("capture_session",-1),false);
+            else status.setText("未接收采集画面；原画面、模板和候选未更改。");
+            return;
+        }
         if (result != RESULT_OK || data == null || data.getData() == null) return;
         if (request == EXPORT_TEMPLATE) { exportTo(data.getData()); return; }
         if (request != FRAME && request != TEMPLATE) return;
         Uri uri=data.getData(); busy(true); status.setText("正在读取所选图片……");
         worker.execute(() -> {
-            Image loaded=null;
-            try { loaded=readImage(uri); } catch (IOException | RuntimeException e) { /* report generic error on main thread */ }
-            final Image value=loaded;
+            Image loaded=null; String failure=null;
+            try { loaded=readImage(uri); } catch (IOException | RuntimeException e) { failure=ImageImport.message(e); }
+            final Image value=loaded; final String error=failure;
             runOnUiThread(() -> {
                 if (destroyed) return;
                 if (request == FRAME) {
                     frame=value;
                     if (value == null) preview.setImage(null,0,0); else preview.setImage(value.pixels,value.width,value.height);
-                } else { template=value; preview.clearMarker(); }
+                } else { template=value; landmarkPatch=null; preview.clearMarker(); }
                 renderSelection(); busy(false);
-                status.setText(value == null ? "图片读取失败、格式无效或超过限制；该选择已清除。" : "图片已载入内存；尚未比较。");
+                status.setText(value == null ? (error==null ? "图片读取失败。" : error)+"该选择已清除；其他候选未更改。" : "图片已载入内存；尚未比较。");
             });
         });
     }
@@ -231,28 +281,23 @@ public final class ImageMatchActivity extends Activity {
         });
     }
     private Image readImage(Uri uri) throws IOException {
-        ByteArrayOutputStream output=new ByteArrayOutputStream();
+        final byte[] bytes;
         try (InputStream in=getContentResolver().openInputStream(uri)) {
-            if (in == null) throw new IOException("Cannot open image");
-            byte[] block=new byte[8192]; int n;
-            while ((n=in.read(block)) != -1) {
-                if (Thread.currentThread().isInterrupted() || n == 0 || output.size() > MAX_BYTES-n) throw new IOException("Image too large or interrupted");
-                output.write(block,0,n);
-            }
+            bytes=ImageImport.readBounded(in,MAX_BYTES);
         }
-        byte[] bytes=output.toByteArray();
         BitmapFactory.Options bounds=new BitmapFactory.Options(); bounds.inJustDecodeBounds=true;
         BitmapFactory.decodeByteArray(bytes,0,bytes.length,bounds);
-        if (bounds.outWidth < 1 || bounds.outHeight < 1 || bounds.outWidth > 4096 || bounds.outHeight > 4096 ||
-                (long)bounds.outWidth*bounds.outHeight > MAX_PIXELS) throw new IOException("Invalid image size");
+        if (bounds.outWidth < 1 || bounds.outHeight < 1) throw new ImageImport.Failure(ImageImport.Reason.FORMAT);
+        if (bounds.outWidth > 4096 || bounds.outHeight > 4096 || (long)bounds.outWidth*bounds.outHeight > MAX_PIXELS)
+            throw new ImageImport.Failure(ImageImport.Reason.DIMENSIONS);
         BitmapFactory.Options opts=new BitmapFactory.Options(); opts.inPreferredConfig=Bitmap.Config.ARGB_8888; opts.inScaled=false;
         Bitmap bitmap=BitmapFactory.decodeByteArray(bytes,0,bytes.length,opts);
-        if (bitmap == null) throw new IOException("Invalid image");
+        if (bitmap == null) throw new ImageImport.Failure(ImageImport.Reason.DECODE);
         try {
             int w=bitmap.getWidth(), h=bitmap.getHeight();
-            if (w != bounds.outWidth || h != bounds.outHeight || (long)w*h > MAX_PIXELS) throw new IOException("Unexpected image size");
+            if (w != bounds.outWidth || h != bounds.outHeight || (long)w*h > MAX_PIXELS) throw new ImageImport.Failure(ImageImport.Reason.DECODE);
             int[] pixels=new int[w*h]; bitmap.getPixels(pixels,0,w,0,0,w,h);
-            for (int p:pixels) if ((p >>> 24) != 255) throw new IOException("Transparent image");
+            for (int p:pixels) if ((p >>> 24) != 255) throw new ImageImport.Failure(ImageImport.Reason.TRANSPARENT);
             OfflineAuditSession.SampleKey sample=OfflineAuditSession.fingerprint(pixels,w,h);
             return new Image(pixels,w,h,sample,sample);
         } finally { bitmap.recycle(); }
@@ -262,11 +307,190 @@ public final class ImageMatchActivity extends Activity {
         try {
             ImageCrop.Result result=ImageCrop.crop(frame.pixels,frame.width,frame.height,
                     cropLeft.getText().toString(),cropTop.getText().toString(),cropRight.getText().toString(),cropBottom.getText().toString());
-            template=new Image(result.pixels,result.width,result.height,null,frame.sample);
             int l=Integer.parseInt(cropLeft.getText().toString()), t=Integer.parseInt(cropTop.getText().toString());
+            LandmarkPatch patch=null;
+            try { patch=new LandmarkPatch(result.pixels,result.width,result.height,frame.width,frame.height,l,t,frame.sample); }
+            catch (IllegalArgumentException ignored) { /* conventional template can still be used */ }
+            template=new Image(result.pixels,result.width,result.height,null,frame.sample); landmarkPatch=patch;
             preview.mark(l,t,l+result.width,t+result.height); renderSelection();
-            status.setText("已从当前画面裁剪模板，仅存在本页内存。与来源画面匹配不代表能识别其他画面。");
+            status.setText("已从当前画面裁剪模板，仅存在本页内存。与来源画面匹配不代表能识别其他画面。"
+                    +(patch==null ? " 此模板不能用于亮度归一化实验。" : " 可另选同尺寸对照画面进行亮度归一化实验。"));
         } catch (IllegalArgumentException e) { status.setText(e.getMessage()+"；保留原模板。"); }
+    }
+    /** User-selected still images only; scores never enter live recognition, audit or action logic. */
+    private void compareLandmark() {
+        if (frame==null || landmarkPatch==null) { status.setText("请先从来源画面裁剪至少2×2的模板，再选择同尺寸对照画面。"); return; }
+        final Image target=frame; final LandmarkPatch patch=landmarkPatch;
+        preview.clearMarker(); busy(true); status.setText("正在进行静态亮度归一化对照……");
+        worker.execute(() -> {
+            String message;
+            try {
+                LandmarkCorrelation.Result r=patch.compare(target.pixels,target.width,target.height,4);
+                if (!r.available) message="实验无可用分数：模板或目标区域纹理不足。";
+                else message=String.format(java.util.Locale.ROOT,"实验最高相关分数 %.4f；图片坐标 (%d, %d)；有效位置 %d；%s。",r.score,r.x,r.y,r.positions,
+                        r.atSearchBoundary ? "最高分位于搜索边界" : "最高分位于搜索范围内");
+            } catch (IllegalArgumentException ex) { message="实验未完成："+ex.getMessage()+"。"; }
+            catch (RuntimeException ex) { message="实验未完成：图片或计算异常。"; }
+            final String text=message+" 仅供静态探索，高分不证明同一地点；边界提示不证明真实位移。不参与实时识别、统计或动作。";
+            runOnUiThread(() -> { if (!destroyed) { busy(false); status.setText(text); } });
+        });
+    }
+    private void renderLandmarkGroup() {
+        StringBuilder text=new StringBuilder("多区域实验："+landmarkGroup.size()+"/4 块，仅内存。来源选区坐标（右、下不包含）：");
+        for (int i=0;i<landmarkGroup.size();i++) {
+            int[] b=landmarkGroup.boundsAt(i);
+            text.append("\n").append(i+1).append("：(").append(b[0]).append(", ").append(b[1])
+                    .append(") 至 (").append(b[2]).append(", ").append(b[3]).append(")");
+        }
+        landmarkGroupStatus.setText(text.toString());
+    }
+    private void compareLandmarkGroup() {
+        if (frame==null) { status.setText("请先选择同尺寸的对照画面。"); return; }
+        if (landmarkGroup.size()<2) { status.setText("请先从同一来源画面加入至少2块不重叠区域。"); return; }
+        final Image target=frame; preview.clearMarker(); busy(true); status.setText("正在进行多区域静态对照……");
+        worker.execute(() -> {
+            String message;
+            try {
+                LandmarkGroup.Result r=landmarkGroup.compare(target.pixels,target.width,target.height,4);
+                StringBuilder values=new StringBuilder("多区域原始数据（按加入顺序）：");
+                for (int i=0;i<r.total;i++) {
+                    values.append("\n").append(i+1).append("：");
+                    if (!r.availableAt(i)) values.append("无可用分数（模板或目标纹理不足）");
+                    else {
+                        values.append(String.format(java.util.Locale.ROOT,"相关 %.4f；偏移 (%d, %d)",r.scoreAt(i),r.dxAt(i),r.dyAt(i)));
+                        values.append(r.atSearchBoundaryAt(i) ? "；最高分位于搜索边界" : "；最高分位于搜索范围内");
+                    }
+                }
+                if (!r.complete) values.append("\n数据不足：").append(r.scored).append("/").append(r.total).append("块有分数；未汇总。");
+                else values.append(String.format(java.util.Locale.ROOT,"\n最低 %.4f；横向偏移 %d至%d，纵向偏移 %d至%d。",
+                        r.minimumScore,r.minDx,r.maxDx,r.minDy,r.maxDy));
+                message=values.toString();
+            } catch (IllegalArgumentException ex) { message="实验未完成："+ex.getMessage()+"。"; }
+            catch (RuntimeException ex) { message="实验未完成：图片或计算异常。"; }
+            final String text=message+" 仅供静态探索；分数和偏移一致不证明同一地点，边界提示不证明真实位移。不参与实时识别或动作。";
+            runOnUiThread(() -> { if (!destroyed) { busy(false); status.setText(text); } });
+        });
+    }
+    /** Sparse still-image experiment only; never used as a live candidate or action permit. */
+    private void compareCommonShift() {
+        if (frame==null) { status.setText("请先选择同尺寸的对照画面。"); return; }
+        if (landmarkGroup.size()<2) { status.setText("请先从同一来源画面加入至少2块不重叠区域。"); return; }
+        final Image target=frame; preview.clearMarker(); busy(true); status.setText("正在做共同平移静态对照（稀疏采样）……");
+        worker.execute(() -> {
+            String message;
+            try {
+                LandmarkCommonShift.Result r=LandmarkCommonShift.compare(landmarkGroup,target.pixels,target.width,target.height,128,8);
+                if (!r.available) message="无共同可用分数；采样="+r.sampled+"，可能存在纹理不足。";
+                else {
+                    StringBuilder values=new StringBuilder();
+                    for (int i=0;i<r.size();i++) {
+                        if (i>0) values.append("、");
+                        values.append(String.format(java.util.Locale.ROOT,"%d: %.4f",i+1,r.scoreAt(i)));
+                    }
+                    message=String.format(java.util.Locale.ROOT,"共同偏移 (%d, %d)；各区域 %s；最低 %.4f；采样 %d，全部有分 %d；%s。",
+                            r.dx,r.dy,values,r.minimum,r.sampled,r.scored,r.boundary ? "位于搜索边界" : "不在搜索边界");
+                }
+            } catch (IllegalArgumentException ex) { message="实验未完成："+ex.getMessage()+"。"; }
+            catch (RuntimeException ex) { message="实验未完成：图片或计算异常。"; }
+            final String text=message+" 稀疏采样并非穷举；共同偏移与高分不证明地点或真实位移，不参与实时识别或动作。";
+            runOnUiThread(() -> { if (!destroyed) { busy(false); status.setText(text); } });
+        });
+    }
+    private void renderColorReference() {
+        if (colorReference==null) colorReferenceStatus.setText("颜色实验：尚无参考；只保存统计在本页内存，不保存截图。");
+        else colorReferenceStatus.setText("颜色参考："+colorReference.width+" × "+colorReference.height+"，区域 ("+colorReference.left+", "+colorReference.top+") 至 ("+
+                colorReference.right+", "+colorReference.bottom+")（右、下不包含），步长 "+colorReference.step+"，整体采样 "+colorReference.samples+"；网格分区从各自起点采样。仅内存。");
+    }
+    private void setColorReference() {
+        if (frame==null) { status.setText("请先选择参考画面。"); return; }
+        final Image source=frame; busy(true); status.setText("正在统计参考画面中心颜色……");
+        worker.execute(() -> {
+            SceneColorGridReference result=null; String failure=null;
+            try { result=SceneColorGridReference.center(source.pixels,source.width,source.height); }
+            catch (IllegalArgumentException ex) { failure=ex.getMessage(); }
+            catch (RuntimeException ex) { failure="图片或计算异常"; }
+            final SceneColorGridReference value=result; final String error=failure;
+            runOnUiThread(() -> { if (!destroyed) {
+                if (value!=null) colorReference=value; renderColorReference(); busy(false);
+                status.setText(value!=null ? "已保存颜色统计；请选择另一张同尺寸画面。此参考不识别地点。" : "未设置颜色参考："+error+"；保留原参考。");
+            } });
+        });
+    }
+    private void compareColorReference() {
+        if (frame==null || colorReference==null) { status.setText("请先设置颜色参考，再选择另一张同尺寸画面。"); return; }
+        final Image target=frame; final SceneColorGridReference reference=colorReference;
+        busy(true); status.setText("正在对照颜色分布……");
+        worker.execute(() -> {
+            String message;
+            try {
+                SceneColorGridReference.Comparison result=reference.compare(target.pixels,target.width,target.height);
+                message=String.format(java.util.Locale.ROOT,"整体颜色交集 %.4f（采样 %d）；网格：左上 %.4f、右上 %.4f、左下 %.4f、右下 %.4f。",
+                        result.overall,reference.samples,result.cell(0),result.cell(1),result.cell(2),result.cell(3));
+            }
+            catch (IllegalArgumentException ex) { message="实验未完成："+ex.getMessage()+"。"; }
+            catch (RuntimeException ex) { message="实验未完成：图片或计算异常。"; }
+            final String text=message+" 仅静态探索；网格只保留粗略布局，区内仍忽略位置；受画面移动、光照、界面和遮挡影响，不判断地点，不参与实时识别或动作。";
+            runOnUiThread(() -> { if (!destroyed) { busy(false); status.setText(text); } });
+        });
+    }
+    private void renderStaticCandidates() {
+        StringBuilder text=new StringBuilder("多候选静态实验："+staticCandidates.size()+"/4。编号按添加顺序；需自行记录来源图片及地点。更换来源前请清空并重建多区域选区。来源像素坐标（右、下不包含，不是触控坐标）：");
+        for (int c=0;c<staticCandidates.size();c++) {
+            text.append("\n候选 ").append(c+1).append("（人工备注：").append(staticCandidates.noteAt(c).isEmpty() ? "无" : staticCandidates.noteAt(c)).append("）：");
+            for (int i=0;i<staticCandidates.regionCountAt(c);i++) {
+                int[] b=staticCandidates.sourceBoundsAt(c,i);
+                text.append(String.format(java.util.Locale.ROOT," %d=(%d,%d)-(%d,%d)",i+1,b[0],b[1],b[2],b[3]));
+            }
+        }
+        staticCandidateStatus.setText(text.toString());
+    }
+    private void addStaticCandidate() {
+        if (frame==null) { status.setText("请先选择候选来源画面并添加区域。"); return; }
+        final Image source=frame; final String note=staticCandidateNote.getText().toString();
+        busy(true); status.setText("正在核对候选来源和选区……");
+        worker.execute(() -> {
+            String message; boolean added=false;
+            try { staticCandidates.add(source.pixels,source.width,source.height,landmarkGroup,note); added=true; message="已加入第 "+staticCandidates.size()+" 个实验候选；备注仅供人工记录，不能证明地点。"; }
+            catch (IllegalArgumentException ex) { message="未添加候选："+ex.getMessage()+"。"; }
+            catch (RuntimeException ex) { message="未添加候选：图片或计算异常。"; }
+            final String text=message; final boolean success=added;
+            runOnUiThread(() -> { if (!destroyed) { if (success) staticCandidateNote.setText(""); renderStaticCandidates(); busy(false); status.setText(text); } });
+        });
+    }
+    private void compareStaticCandidates() {
+        if (frame==null) { status.setText("请先选择同尺寸对照画面。"); return; }
+        if (staticCandidates.size()<2) { status.setText("请先加入至少2个实验候选。"); return; }
+        final Image target=frame; preview.clearMarker(); busy(true); status.setText("正在对照全部静态候选……");
+        worker.execute(() -> {
+            String message;
+            try {
+                java.util.List<StaticCandidateComparison.Observation> results=staticCandidates.compare(target.pixels,target.width,target.height);
+                StringBuilder text=new StringBuilder("多候选原始数据（按添加顺序）：");
+                for (StaticCandidateComparison.Observation item:results) {
+                    text.append(String.format(java.util.Locale.ROOT,
+                            "\n候选 %d（人工备注：%s）：整体颜色 %.4f；分区颜色（左上 %.4f、右上 %.4f、左下 %.4f、右下 %.4f）；",
+                            item.index,item.note.isEmpty() ? "无" : item.note,item.colorIntersection,item.colorCellIntersection(0),item.colorCellIntersection(1),
+                            item.colorCellIntersection(2),item.colorCellIntersection(3)));
+                    if (!item.landmark.available) text.append("区域无共同可用分数");
+                    else {
+                        text.append(String.format(java.util.Locale.ROOT,"共同最低 %.4f，偏移 (%d,%d)，有分 %d/%d，%s；各区域（按添加顺序）：",
+                                item.landmark.minimum,item.landmark.dx,item.landmark.dy,item.landmark.scored,item.landmark.sampled,
+                                item.landmark.boundary ? "位于搜索边界" : "不在搜索边界"));
+                        for (int i=0;i<item.landmark.size();i++)
+                            text.append(String.format(java.util.Locale.ROOT," %d=%.4f",i+1,item.landmark.scoreAt(i)));
+                    }
+                    text.append("；来源区域像素坐标（右、下不包含）：");
+                    for (int i=0;i<item.landmark.size();i++) {
+                        int[] b=item.sourceBoundsAt(i);
+                        text.append(String.format(java.util.Locale.ROOT," %d=(%d,%d)-(%d,%d)",i+1,b[0],b[1],b[2],b[3]));
+                    }
+                }
+                message=text.toString();
+            } catch (IllegalArgumentException ex) { message="实验未完成："+ex.getMessage()+"。"; }
+            catch (RuntimeException ex) { message="实验未完成：图片或计算异常。"; }
+            final String text=message+" 仅静态数据；分区只保留粗略布局，画面移动、光照、界面和遮挡均可影响数值；不选最高分、不判断地点、不参与实时识别或动作。";
+            runOnUiThread(() -> { if (!destroyed) { busy(false); status.setText(text); } });
+        });
     }
     private void addScene() {
         if (template == null) { status.setText("请先选择或裁剪当前模板。"); return; }
@@ -470,15 +694,15 @@ public final class ImageMatchActivity extends Activity {
     private void busy(boolean value) {
         if (value) preview.cancelSelection();
         preview.setEnabled(!value); selectTemplate.setEnabled(!value); selectSearch.setEnabled(!value);
-        chooseFrame.setEnabled(!value); chooseTemplate.setEnabled(!value); captureFrame.setEnabled(!value); previewCandidate.setEnabled(!value); crop.setEnabled(!value);
-        exportTemplate.setEnabled(!value); clearRegion.setEnabled(!value); run.setEnabled(!value);
+        chooseFrame.setEnabled(!value); chooseTemplate.setEnabled(!value); live.setEnabled(!value); captureFrame.setEnabled(!value); captureImage.setEnabled(!value); previewCandidate.setEnabled(!value); crop.setEnabled(!value);
+        exportTemplate.setEnabled(!value); clearRegion.setEnabled(!value); run.setEnabled(!value); landmarkCompare.setEnabled(!value); landmarkAdd.setEnabled(!value); landmarkGroupCompare.setEnabled(!value); landmarkCommonCompare.setEnabled(!value); landmarkGroupRemove.setEnabled(!value); landmarkGroupClear.setEnabled(!value); colorReferenceSet.setEnabled(!value); colorReferenceCompare.setEnabled(!value); colorReferenceClear.setEnabled(!value); staticCandidateAdd.setEnabled(!value); staticCandidateCompare.setEnabled(!value); staticCandidateClear.setEnabled(!value);
         addScene.setEnabled(!value); saveCandidateRegion.setEnabled(!value); removeScene.setEnabled(!value); templateToRemove.setEnabled(!value); clearScenes.setEnabled(!value); scanScenes.setEnabled(!value); clearAudit.setEnabled(!value); checkCoverage.setEnabled(!value); expectedScene.setEnabled(!value);
-        for (EditText input : new EditText[]{left,top,right,bottom,threshold,cropLeft,cropTop,cropRight,cropBottom,sceneName}) input.setEnabled(!value);
+        for (EditText input : new EditText[]{left,top,right,bottom,threshold,cropLeft,cropTop,cropRight,cropBottom,sceneName,staticCandidateNote}) input.setEnabled(!value);
     }
     private void renderSelection() {
         selection.setText("画面："+size(frame)+"；模板："+size(template));
     }
     private String size(Image image) { return image == null ? "未选择" : image.width+" × "+image.height; }
     @Override protected void onPause() { preview.cancelSelection(); if (coverageStatus!=null) coverageStatus.setText("页面离开，路线或模板可能变化；请重新核对名称。"); super.onPause(); }
-    @Override protected void onDestroy() { destroyed=true; worker.shutdownNow(); frame=null; template=null; bank.clear(); preview.setImage(null,0,0); super.onDestroy(); }
+    @Override protected void onDestroy() { destroyed=true; worker.shutdownNow(); frame=null; template=null; colorReference=null; bank.clear(); preview.setImage(null,0,0); super.onDestroy(); }
 }

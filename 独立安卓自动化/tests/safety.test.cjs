@@ -624,6 +624,7 @@ test('future run coordination remains pure and has no device, capture or input a
  assert.match(coordinator,/FOUND_WITHOUT_PICKUP_POLICY/);
  assert.match(gate,/UNCERTAIN|UNCERTAINTY/);
  assert.match(gate,/after\.firstCapturedMs<=callbackTime/);
+ assert.match(gate,/kind==Kind\.EXIT && evidence==Evidence\.EXIT_SETTLED && after\.firstCapturedMs<=lastCaptured/);
  assert.match(gate,/EXIT_PROGRESS\) return false/);
 });
 test('pixel recognition pipeline stays separate from capture and physical actions',()=>{
@@ -651,8 +652,8 @@ test('live recognition history remains text-only and is not used to dispatch',()
  const service=read('java/com/paodao/safeprobe/LiveCaptureService.java');
  assert.match(session,/lastStableScene/); assert.match(session,/不代表当前画面或识别正确/);
  assert.match(activity,/historyText/); assert.match(activity,/clearHistory/);
- assert.match(service,/State\.STABLE.*r\.stable\.scene/);
- assert.match(service,/publishRecognition/);
+ assert.match(session,/State\.STABLE.*result\.stable\.scene/);
+ assert.match(service,/publishCompleted/);
  for (const c of [session,activity,service]) assert.doesNotMatch(c,/dispatchGesture|ProbeService|RunCoordinator|java\.net|openFileOutput/);
 });
 test('live recognition rejects excessive candidate work before requesting consent',()=>{
@@ -669,7 +670,7 @@ test('live preview exposes only in-memory aggregate diagnostics, not actions or 
  const service=read('java/com/paodao/safeprobe/LiveCaptureService.java');
  const activity=read('java/com/paodao/safeprobe/LiveCaptureActivity.java');
  assert.match(service,/frameEvent\(session,LiveCaptureMetrics\.Event\.BAD_TIMESTAMP\)/);
- assert.match(service,/frameResult\(session,r,stamp\/1000000L\)/);
+ assert.match(service,/publishCompleted\(session,r,stamp\/1000000L/);
  assert.match(activity,/LiveCaptureMetrics\.text\(s\.metrics\)/);
  assert.match(session,/lastComparison=text/);
  assert.match(metrics,/不证明画面正确、帧独立或识别准确/);
@@ -689,7 +690,7 @@ test('idle diagnostics count callbacks and do not relax capture and freshness bo
  const metrics=read('java/com/paodao/safeprobe/LiveCaptureMetrics.java');
  const tracker=read('java/com/paodao/safeprobe/SceneStability.java');
  assert.match(service,/Event\.CALLBACK/); assert.match(service,/Event\.EMPTY/);
- assert.match(service,/comparisonCompleted\(session/); assert.match(service,/postDelayed\(noFrames,8000\)/);
+ assert.match(service,/publishCompleted\(session/); assert.match(service,/postDelayed\(noFrames,8000\)/);
  assert.match(metrics,/windowCallbacks/); assert.match(metrics,/maxDurationMs/);
  assert.match(tracker,/MAX_GAP_MS=1500/); assert.match(tracker,/MAX_AGE_MS=1000/);
  assert.doesNotMatch(service,/dispatchGesture|ProbeService|RunCoordinator|java\.net|openFileOutput/);
@@ -700,7 +701,7 @@ test('capture deadlines are checked before and after comparison on the worker',(
  const deadline=read('java/com/paodao/safeprobe/LiveCaptureDeadline.java');
  assert.match(service,/stopIfExpired\(deadlines\.check\(processingStart\)\)/);
  assert.match(service,/stopIfExpired\(deadlines\.completed\(processingEnd\)\)/);
- assert.ok(service.indexOf('deadlines.completed(processingEnd)')<service.indexOf('frameResult(session,r,stamp/1000000L)'));
+ assert.ok(service.indexOf('deadlines.completed(processingEnd)')<service.indexOf('publishCompleted(session,r,stamp/1000000L'));
  assert.match(deadline,/SESSION_MS=60000, IDLE_MS=8000/);
 });
 test('capture test screen has separate fixed target, visible animation and lifecycle cleanup',()=>{
@@ -713,4 +714,363 @@ test('capture test screen has separate fixed target, visible animation and lifec
  assert.match(target,/handler\.postDelayed\(this,500\)/); assert.match(target,/onPause\(\).*removeCallbacks\(tick\)/);
  assert.match(live,/CaptureTestActivity\.class/); assert.match(once,/CaptureTestActivity\.class/);
  assert.doesNotMatch(target,/MediaProjection|dispatchGesture|ProbeService|RunCoordinator|java\.net|openFileOutput/);
+});
+
+test('capture status distinguishes missing comparisons from final no-match classification',()=>{
+ const activity=read('java/com/paodao/safeprobe/LiveCaptureActivity.java');
+ const session=read('java/com/paodao/safeprobe/LiveCaptureSession.java');
+ const service=read('java/com/paodao/safeprobe/LiveCaptureService.java');
+ assert.match(activity,/captureStatusText\(s,SystemClock\.elapsedRealtime\(\)\)/);
+ assert.match(session,/comparisonDescription\(result\.state,result\.candidate,stableScene\)/);
+ assert.match(session,/FrameRecognition\.State\.UNDECIDED && candidate==SceneCandidatePreview\.State\.UNKNOWN/);
+ assert.match(session,/可能等待新画面、处理或调度中/);
+});
+test('normalized landmark exploration remains desktop-only and never drives capture or input',()=>{
+ const root=require('node:path').resolve(__dirname,'..');
+ const probe=require('node:fs').readFileSync(require('node:path').join(root,'tools/OfflineLandmarkProbe.java'),'utf8');
+ const core=read('java/com/paodao/safeprobe/LandmarkCorrelation.java');
+ assert.match(core,/MAX_WORK=5_000_000L/); assert.match(core,/MIN_VARIANCE/);
+ assert.match(probe,/LandmarkCorrelation\.compare/);
+ assert.doesNotMatch(core,/android\.|dispatchGesture|ProbeService|RunCoordinator|MediaProjection|java\.net|openFileOutput/);
+ assert.match(probe,/高分不证明同一地点/); assert.doesNotMatch(probe,/dispatchGesture|ProbeService|RunCoordinator|MediaProjection|java\.net/);
+ const manifest=read('AndroidManifest.xml'); assert.doesNotMatch(manifest,/OfflineLandmarkProbe/);
+});
+test('batch landmark exploration has bounded work and no automated classification',()=>{
+ const root=require('node:path').resolve(__dirname,'..');
+ const code=require('node:fs').readFileSync(require('node:path').join(root,'tools/OfflineLandmarkBatch.java'),'utf8');
+ assert.match(code,/MAX_BATCH_WORK=50_000_000L/); assert.match(code,/不能驱动设备/);
+ assert.match(code,/疑似来源图/); assert.match(code,/疑似重复对照图/); assert.match(code,/OfflineLandmarkProbe\.compare/);
+ assert.doesNotMatch(code,/dispatchGesture|ProbeService|RunCoordinator|MediaProjection|java\.net/);
+ assert.doesNotMatch(read('AndroidManifest.xml'),/OfflineLandmarkBatch/);
+});
+test('multiple landmark summary only reports complete nonoverlapping raw observations',()=>{
+ const root=require('node:path').resolve(__dirname,'..');
+ const batch=require('node:fs').readFileSync(require('node:path').join(root,'tools/OfflineLandmarkBatch.java'),'utf8');
+ const summary=require('node:fs').readFileSync(require('node:path').join(root,'tools/OfflineLandmarkSummary.java'),'utf8');
+ assert.match(batch,/region\.overlaps/); assert.match(batch,/不是地点判断/);
+ assert.match(summary,/total>=2 && available==total/); assert.doesNotMatch(summary,/dispatchGesture|ProbeService|RunCoordinator|MediaProjection|java\.net/);
+});
+test('shared landmark core is not connected to live recognition or actions',()=>{
+ const core=read('java/com/paodao/safeprobe/LandmarkCorrelation.java');
+ const pipeline=read('java/com/paodao/safeprobe/FrameRecognition.java');
+ const service=read('java/com/paodao/safeprobe/LiveCaptureService.java');
+ assert.match(core,/public static Result compare/); assert.match(core,/scores do not prove scene identity/);
+ assert.doesNotMatch(core,/android\.|java\.awt|java\.net|dispatchGesture|ProbeService|RunCoordinator|MediaProjection/);
+ assert.doesNotMatch(pipeline,/LandmarkCorrelation/); assert.doesNotMatch(service,/LandmarkCorrelation/);
+});
+test('app landmark scoring is manual still-image diagnostics with overlap protection',()=>{
+ const activity=read('java/com/paodao/safeprobe/ImageMatchActivity.java');
+ const patch=read('java/com/paodao/safeprobe/LandmarkPatch.java');
+ assert.match(activity,/亮度归一化对照（仅静态图）/);
+ assert.match(activity,/patch\.compare\(target\.pixels,target\.width,target\.height,4\)/);
+ assert.match(activity,/landmarkCompare\.setEnabled\(!value\)/);
+ assert.match(activity,/landmarkPatch=null/); assert.match(patch,/source\.equals\(key\)/);
+ assert.match(activity,/不参与实时识别、统计或动作/);
+ for (const s of [activity,patch]) assert.doesNotMatch(s,/dispatchGesture|ProbeService|RunCoordinator|java\.net|openFileOutput/);
+});
+test('manual image imports surface safe failure categories and retain bounded reads',()=>{
+ const ui=read('java/com/paodao/safeprobe/ImageMatchActivity.java');
+ const helper=read('java/com/paodao/safeprobe/ImageImport.java');
+ assert.match(ui,/ImageImport\.readBounded\(in,MAX_BYTES\)/);
+ assert.match(ui,/ImageImport\.message\(e\)/); assert.match(helper,/TOO_LARGE/);
+ assert.match(helper,/emptyReads>=3/); assert.match(helper,/系统未允许读取/);
+ assert.doesNotMatch(helper,/getMessage\(|android\.|java\.net|openFileOutput/);
+});
+test('manual single-frame selection needs consent and never auto-previews candidates',()=>{
+ const ui=read('java/com/paodao/safeprobe/ImageMatchActivity.java');
+ const capture=read('java/com/paodao/safeprobe/CaptureProbeActivity.java');
+ assert.match(ui,/CAPTURE_IMAGE=15/);
+ assert.match(ui,/采集单帧作为画面图（需系统授权）/);
+ assert.match(ui,/putExtra\("return_capture",true\),CAPTURE_IMAGE/);
+ assert.match(ui,/request==CAPTURE_IMAGE[\s\S]*?acceptCapture\(data\.getLongExtra\("capture_session",-1\),false\)/);
+ assert.match(ui,/captureImage\.setEnabled\(!value\)/);
+ assert.match(capture,/createScreenCaptureIntent\(\)/);
+ assert.doesNotMatch(capture,/dispatchGesture|ProbeService|java\.net|openOutputStream/);
+});
+test('app multiregion still-image experiment is bounded and never a scene decision',()=>{
+ const ui=read('java/com/paodao/safeprobe/ImageMatchActivity.java');
+ const group=read('java/com/paodao/safeprobe/LandmarkGroup.java');
+ const patch=read('java/com/paodao/safeprobe/LandmarkPatch.java');
+ assert.match(ui,/多区域静态对照/); assert.match(ui,/landmarkGroup\.compare\(target\.pixels,target\.width,target\.height,4\)/);
+ assert.match(ui,/不参与实时识别或动作/); assert.match(group,/MAX_TOTAL_WORK=8_000_000L/);
+ assert.match(group,/old\.overlaps\(patch\)/); assert.match(group,/old\.sameSource\(patch\)/);
+ assert.match(group,/scored==selected\.size\(\)/); assert.match(patch,/source\.equals\(key\)/);
+ assert.doesNotMatch(group+patch,/android\.|dispatchGesture|ProbeService|RunCoordinator|MediaProjection|java\.net/);
+});
+test('multiregion diagnostics expose ordered source bounds and per-region offsets without classification',()=>{
+ const ui=read('java/com/paodao/safeprobe/ImageMatchActivity.java');
+ const group=read('java/com/paodao/safeprobe/LandmarkGroup.java');
+ assert.match(ui,/landmarkGroup\.boundsAt\(i\)/);
+ assert.match(ui,/右、下不包含/);
+ assert.match(ui,/!r\.availableAt\(i\)/);
+ assert.match(ui,/r\.scoreAt\(i\),r\.dxAt\(i\),r\.dyAt\(i\)/);
+ assert.match(ui,/数据不足：/);
+ assert.match(group,/if \(!availableAt\(index\)\) throw new IllegalStateException/);
+});
+test('multiregion undo is disabled while processing and requires a new comparison',()=>{
+ const ui=read('java/com/paodao/safeprobe/ImageMatchActivity.java');
+ const group=read('java/com/paodao/safeprobe/LandmarkGroup.java');
+ assert.match(ui,/landmarkGroup\.removeLast\(\)/);
+ assert.match(ui,/landmarkGroupRemove\.setEnabled\(!value\)/);
+ assert.match(ui,/旧结果已失效/);
+ assert.match(group,/pixels-=removed\.pixelCount\(\)/);
+ assert.match(group,/patches\.size\(\)<2/);
+});
+test('manual sample inventory is metadata only and does not infer independent matches',()=>{
+ const fs=require('node:fs'); const path=require('node:path');
+ const inventory=fs.readFileSync(path.join(__dirname,'../tools/OfflineSampleInventory.java'),'utf8');
+ assert.match(inventory,/不同编号也不能证明独立/);
+ assert.match(inventory,/未知不计为新对局/);
+ assert.doesNotMatch(inventory,/ImageIO|android\.|dispatchGesture|java\.net|MediaProjection/);
+});
+test('desktop landmark output reports search boundary without classification',()=>{
+ const batch=fs.readFileSync(path.join(__dirname,'../tools/OfflineLandmarkBatch.java'),'utf8');
+ assert.match(batch,/最高分位于搜索边界/);
+ assert.match(batch,/result\.x-region\.left,result\.y-region\.top/);
+ assert.match(batch,/不证明真实位移/);
+ assert.doesNotMatch(batch,/dispatchGesture|MediaProjection|java\.net/);
+});
+test('Android static landmark boundary is shared with desktop and never treated as a scene decision',()=>{
+ const ui=read('java/com/paodao/safeprobe/ImageMatchActivity.java');
+ const core=read('java/com/paodao/safeprobe/LandmarkCorrelation.java');
+ const group=read('java/com/paodao/safeprobe/LandmarkGroup.java');
+ const desktop=fs.readFileSync(path.join(__dirname,'../tools/OfflineLandmarkBatch.java'),'utf8');
+ assert.match(ui,/r\.atSearchBoundaryAt\(i\)/); assert.match(ui,/r\.atSearchBoundary \?/);
+ assert.match(ui,/边界提示不证明真实位移/);
+ assert.match(core,/radius>0 && \(bestX==minX/);
+ assert.match(group,/boundaries\[i\]=r\.atSearchBoundary/);
+ assert.match(desktop,/result\.atSearchBoundary/);
+});
+test('desktop per-region summaries exclude skipped images and do not classify',()=>{
+ const batch=fs.readFileSync(path.join(__dirname,'../tools/OfflineLandmarkBatch.java'),'utf8');
+ assert.match(batch,/跨图片的选区原始记录/);
+ assert.match(batch,/不判断独立性或地点/);
+ assert.match(batch,/if \(!seen\.add\(key\)\)[\s\S]*?continue;[\s\S]*?compared\+\+/);
+ assert.match(batch,/if \(result\.available\) \{[\s\S]*?availableByRegion\[regionIndex\]\+\+/);
+ assert.doesNotMatch(batch,/dispatchGesture|MediaProjection|java\.net/);
+});
+test('sample split checker rejects known session overlap and does not claim a verified holdout',()=>{
+ const checker=fs.readFileSync(path.join(__dirname,'../tools/OfflineSplitCheck.java'),'utf8');
+ assert.match(checker,/sessionRoles\.putIfAbsent\(sample\.session,p\[1\]\)/);
+ assert.match(checker,/对局未知的图片只能标记 exclude/);
+ assert.match(checker,/不检查选区和阈值是否看过验证图/);
+ assert.match(checker,/不约束其他实验/);
+ assert.doesNotMatch(checker,/ImageIO|android\.|dispatchGesture|java\.net|MediaProjection/);
+});
+test('wide sparse landmark search is desktop-only bounded and never a scene decision',()=>{
+ const s=fs.readFileSync(path.join(__dirname,'../tools/OfflineWideLandmarkProbe.java'),'utf8');
+ assert.match(s,/MAX_RADIUS=128/); assert.match(s,/MAX_WORK=5_000_000L/);
+ assert.match(s,/不是穷举搜索/); assert.match(s,/高分可能来自无关相似纹理/);
+ assert.match(s,/LandmarkCorrelation\.comparePatch/);
+ assert.doesNotMatch(s,/android\.|dispatchGesture|MediaProjection|java\.net/);
+});
+test('common-shift experiment uses both scores at the same position with bounded work',()=>{
+ const s=fs.readFileSync(path.join(__dirname,'../tools/OfflineCommonShiftProbe.java'),'utf8');
+ assert.match(s,/MAX_WORK=5_000_000L/); assert.match(s,/a\.overlaps\(b\)/);
+ assert.match(s,/if \(!ra\.available \|\| !rb\.available\) continue/);
+ assert.match(s,/Math\.min\(ra\.score,rb\.score\)/);
+ assert.match(s,/共同偏移不证明地点或真实位移/);
+ assert.doesNotMatch(s,/android\.|dispatchGesture|MediaProjection|java\.net/);
+});
+test('Android common-shift remains bounded static-only and locks region edits while running',()=>{
+ const ui=read('java/com/paodao/safeprobe/ImageMatchActivity.java');
+ const core=read('java/com/paodao/safeprobe/LandmarkCommonShift.java');
+ assert.match(ui,/LandmarkCommonShift\.compare\(landmarkGroup,target\.pixels,target\.width,target\.height,128,8\)/);
+ assert.match(ui,/landmarkCommonCompare\.setEnabled\(!value\)/);
+ assert.match(ui,/稀疏采样并非穷举/); assert.match(ui,/共同偏移与高分不证明地点/);
+ assert.match(core,/MAX_WORK=5_000_000L/); assert.match(core,/if \(Double\.isNaN\(score\)\) \{ available=false; break; \}/);
+ assert.doesNotMatch(core,/android\.|dispatchGesture|MediaProjection|java\.net/);
+});
+test('common-shift batch is bounded and outputs no automatic classification',()=>{
+ const s=fs.readFileSync(path.join(__dirname,'../tools/OfflineCommonShiftBatch.java'),'utf8');
+ assert.match(s,/MAX_IMAGE_WORK=5_000_000L,MAX_BATCH_WORK=50_000_000L/);
+ assert.match(s,/OfflineCommonShiftProbe\.compare/); assert.match(s,/不做分类或准确率统计/);
+ assert.match(s,/疑似来源跳过/); assert.match(s,/疑似重复跳过/);
+ assert.doesNotMatch(s,/android\.|dispatchGesture|MediaProjection|java\.net/);
+});
+test('offline multi-candidate probe emits observations without selecting or dispatching',()=>{
+ const s=fs.readFileSync(path.join(__dirname,'../tools/OfflineMultiCandidateProbe.java'),'utf8');
+ assert.match(s,/MAX_CANDIDATES=4,MAX_TARGETS=30/); assert.match(s,/MAX_BATCH_WORK=50_000_000L/);
+ assert.match(s,/OfflineCommonShiftProbe\.compare/); assert.match(s,/不选胜者、不设阈值、不驱动动作/);
+ assert.match(s,/sourceKeys\.contains\(key\)/); assert.doesNotMatch(s,/android\.|dispatchGesture|MediaProjection|java\.net/);
+});
+test('color distribution is bounded, optional and does not classify or control',()=>{
+ const core=read('java/com/paodao/safeprobe/SceneColorDistribution.java');
+ const tool=fs.readFileSync(path.join(__dirname,'../tools/OfflineMultiCandidateProbe.java'),'utf8');
+ const wrapper=fs.readFileSync(path.join(__dirname,'../tools/run-offline-multicandidate.ps1'),'utf8');
+ assert.match(core,/MAX_SAMPLES=250_000/); assert.match(core,/Ignores spatial arrangement/);
+ assert.match(tool,/histogram==null \? null/); assert.match(tool,/颜色统计忽略空间布局/);
+ assert.match(wrapper,/SceneColorDistribution\.java/);
+ assert.doesNotMatch(core,/android\.|dispatchGesture|MediaProjection|java\.net/);
+});
+test('manual Android color reference stays local, bounded and separate from scene decisions',()=>{
+ const ui=read('java/com/paodao/safeprobe/ImageMatchActivity.java');
+ const reference=read('java/com/paodao/safeprobe/SceneColorReference.java');
+ const grid=read('java/com/paodao/safeprobe/SceneColorGridReference.java');
+ assert.match(ui,/SceneColorGridReference\.center\(source\.pixels,source\.width,source\.height\)/);
+ assert.match(ui,/reference\.compare\(target\.pixels,target\.width,target\.height\)/);
+ for (const button of ['colorReferenceSet','colorReferenceCompare','colorReferenceClear']) assert.match(ui,new RegExp(button+'\\.setEnabled\\(!value\\)'));
+ assert.match(ui,/不判断地点，不参与实时识别或动作/);
+ assert.match(grid,/SceneColorGrid\.intersections/); assert.match(ui,/result\.cell\(3\)/);
+ assert.doesNotMatch(grid,/android\.|dispatchGesture|MediaProjection|java\.net/);
+ assert.match(reference,/source\.equals\(key\)/); assert.doesNotMatch(reference,/android\.|dispatchGesture|MediaProjection|java\.net/);
+});
+test('Android static candidate batch observes all without classification and locks edits',()=>{
+ const ui=read('java/com/paodao/safeprobe/ImageMatchActivity.java');
+ const core=read('java/com/paodao/safeprobe/StaticCandidateComparison.java');
+ const patch=read('java/com/paodao/safeprobe/LandmarkPatch.java');
+ assert.match(ui,/staticCandidates\.compare\(target\.pixels,target\.width,target\.height\)/);
+ for (const button of ['staticCandidateAdd','staticCandidateCompare','staticCandidateClear','live']) assert.match(ui,new RegExp(button+'\\.setEnabled\\(!value\\)'));
+ assert.match(ui,/不选最高分、不判断地点、不参与实时识别或动作/);
+ assert.match(core,/MAX_TOTAL_WORK=10_000_000L/); assert.match(core,/patch\.matchesSourcePixels/);
+ assert.match(core,/SceneColorGridReference/); assert.match(core,/colorCellIntersection/);
+ assert.match(core,/targetColors=candidates\.get\(0\)\.color\.sampleTarget/); assert.match(core,/c\.color\.compareSample\(targetColors\)/);
+ assert.match(ui,/item\.colorCellIntersection\(3\)/);
+ assert.match(ui,/if \(!item\.landmark\.available\)/); assert.match(ui,/item\.landmark\.scoreAt\(i\)/);
+ assert.match(ui,/item\.sourceBoundsAt\(i\)/); assert.match(ui,/staticCandidates\.sourceBoundsAt\(c,i\)/);
+ assert.match(core,/bounds\[index\]\.clone\(\)/);
+ assert.match(ui,/staticCandidateNote\.getText\(\)\.toString\(\)/); assert.match(ui,/人工备注/);
+ assert.match(ui,/sceneName,staticCandidateNote/); assert.match(core,/Character\.isISOControl/);
+ assert.match(patch,/pixels\[row\*width\+col\]!=frame/);
+ assert.doesNotMatch(core,/android\.|dispatchGesture|MediaProjection|java\.net/);
+});
+test('static common-shift prepares each patch once without changing safety boundaries',()=>{
+ const common=read('java/com/paodao/safeprobe/LandmarkCommonShift.java');
+ const core=read('java/com/paodao/safeprobe/LandmarkCorrelation.java');
+ assert.match(common,/prepared\[i\]=patches\.get\(i\)\.prepare\(\)/);
+ assert.match(common,/LandmarkCorrelation\.scorePrepared/); assert.match(common,/MAX_WORK=5_000_000L/);
+ assert.match(core,/if \(targetVariance\/patch\.n<MIN_VARIANCE\) return Double\.NaN/);
+ assert.doesNotMatch(common,/android\.|dispatchGesture|MediaProjection|java\.net/);
+});
+test('simulated step gate requires later evidence timestamps even during exit progress',()=>{
+ const gate=read('java/com/paodao/safeprobe/RunStepEvidenceGate.java');
+ assert.match(gate,/lastCaptured=before\.capturedMs/);
+ assert.match(gate,/after\.capturedMs<=lastCaptured/);
+ assert.match(gate,/lastFrame=after\.frameId; lastCaptured=after\.capturedMs/);
+ assert.match(gate,/not an executor or emergency stop/);
+ assert.doesNotMatch(gate,/android\.|dispatchGesture|MediaProjection|java\.net/);
+});
+test('simulated coordinator keeps frame id and capture time paired',()=>{
+ const core=read('java/com/paodao/safeprobe/RunCoordinator.java');
+ assert.match(core,/\(\(scene\.frameId==lastFrame\)!=\(scene\.capturedMs==lastCaptured\)\)/);
+ assert.match(core,/FRAME_OR_TIME_REGRESSION/);
+ assert.match(core,/Objects\.equals\(lastScene,scene\.scene\)/);
+ assert.doesNotMatch(core,/android\.|dispatchGesture|MediaProjection|java\.net/);
+});
+test('simulated coordinator safety update is caller driven and has no device APIs',()=>{
+ const core=read('java/com/paodao/safeprobe/RunCoordinator.java');
+ assert.match(core,/public void observeSafety\(long now,SafetyDecision\.Observation observation\)/);
+ assert.match(core,/if \(!safe\(observation\)\) return/);
+ assert.match(core,/gate\.checkTimeout\(now\); syncFailure\(\)/);
+ assert.match(core,/state==State\.READY && \(!Boolean\.TRUE\.equals\(observation\.touchIdle\)/);
+ assert.match(core,/halt\("READY_BASELINE_LOST"\)/);
+ assert.doesNotMatch(core,/android\.|dispatchGesture|MediaProjection|java\.net|new Thread/);
+});
+test('offline route terminal state stops unfinished synthetic subflows',()=>{
+ const route=read('java/com/paodao/safeprobe/OfflineRouteRehearsal.java');
+ for (const name of ['loot','exit']) assert.match(route,new RegExp(`if \\(${name}!=null\\) ${name}\\.stopForParent\\(\\)`));
+ for (const file of ['OfflineLootRehearsal.java','OfflineExitRehearsal.java']) {
+  const core=read('java/com/paodao/safeprobe/'+file);
+  assert.match(core,/state!=State\.DONE && state!=State\.STOPPED/);
+  assert.doesNotMatch(core,/android\.|dispatchGesture|MediaProjection|java\.net/);
+ }
+});
+test('live capture page requests token-scoped stop without stopping a newer service',()=>{
+ const activity=read('java/com/paodao/safeprobe/LiveCaptureActivity.java');
+ const service=read('java/com/paodao/safeprobe/LiveCaptureService.java');
+ assert.doesNotMatch(activity,/stopService\s*\(/);
+ assert.match(activity,/setAction\(LiveCaptureService\.STOP\)/);
+ assert.match(activity,/putExtra\(LiveCaptureService\.SESSION,session\)/);
+ assert.match(service,/token==session && started/);
+ assert.match(activity,/请使用系统屏幕共享停止控件/);
+ assert.match(service,/确认系统屏幕共享指示已消失/);
+});
+test('live session waits for service cleanup before accepting another claimed session',()=>{
+ const session=read('java/com/paodao/safeprobe/LiveCaptureSession.java');
+ const service=read('java/com/paodao/safeprobe/LiveCaptureService.java');
+ assert.match(session,/if \(cleanupPending\) throw new IllegalStateException/);
+ assert.match(session,/claimed=true; cleanupPending=true/);
+ assert.match(session,/token!=id \|\| active \|\| !cleanupPending/);
+ assert.ok(service.indexOf('finish("采集服务正在结束')<service.indexOf('serviceCleanupFinished(session)'));
+});
+test('overlapping live service start is rejected and idle stop is start-id scoped',()=>{
+ const service=read('java/com/paodao/safeprobe/LiveCaptureService.java');
+ const session=read('java/com/paodao/safeprobe/LiveCaptureSession.java');
+ assert.match(service,/rejectOverlappingStart\(session,requested,SystemClock\.elapsedRealtime\(\)\)/);
+ assert.match(service,/if \(config==null\) \{ stopSelf\(startId\)/);
+ assert.match(session,/requestedToken!=id \|\| requestedToken==runningToken \|\| !active \|\| claimed/);
+ assert.match(session,/本次未开始/);
+});
+test('live watchdog failure stops capture rather than silently losing the idle timer',()=>{
+ const service=read('java/com/paodao/safeprobe/LiveCaptureService.java');
+ const deadline=read('java/com/paodao/safeprobe/LiveCaptureDeadline.java');
+ assert.match(service,/if \(!worker\.postDelayed\(noFrames,8000\)\) \{\s*finish\(/);
+ assert.match(service,/无法安排无新比较超时检查/);
+ assert.match(deadline,/if \(expired!=Expiry\.NONE\) return expired/);
+ assert.match(deadline,/expired=Expiry\.CLOCK_ERROR/);
+ assert.match(deadline,/expired=Expiry\.NO_COMPARISON/);
+});
+test('live notification stop uses session-specific pending intent identity',()=>{
+ const service=read('java/com/paodao/safeprobe/LiveCaptureService.java');
+ const session=read('java/com/paodao/safeprobe/LiveCaptureSession.java');
+ assert.match(service,/new Uri\.Builder\(\)\.scheme\("paodao-live"\)\.authority\("stop"\)\.appendPath\(Long\.toString\(session\)\)/);
+ assert.match(service,/putExtra\(SESSION,session\)/);
+ assert.match(service,/token==session && started/);
+ assert.match(session,/new java\.security\.SecureRandom\(\)\.nextLong\(\)/);
+ assert.doesNotMatch(service,/dispatchGesture|ProbeService|RunCoordinator|java\.net|openFileOutput/);
+});
+test('offline duplicate audit compares only bounded decoded pixels and does not automate',()=>{
+ const fs=require('node:fs'), path=require('node:path');
+ const core=fs.readFileSync(path.resolve(__dirname,'../tools/OfflineDuplicateImageAudit.java'),'utf8');
+ assert.match(core,/MAX_IMAGES=32/); assert.match(core,/MAX_TOTAL=16_000_000L,MAX_WORK=32_000_000L/);
+ assert.match(core,/Arrays\.equals\(ref\.pixels,val\.pixels\)/);
+ assert.match(core,/未发现重复不代表独立、未见或识别准确/);
+ assert.doesNotMatch(core,/android\.|dispatchGesture|ProbeService|RunCoordinator|MediaProjection|java\.net/);
+});
+test('color grid remains bounded offline numeric exploration without scene selection',()=>{
+ const fs=require('node:fs'), path=require('node:path');
+ const core=read('java/com/paodao/safeprobe/SceneColorGrid.java');
+ const probe=fs.readFileSync(path.resolve(__dirname,'../tools/OfflineColorGridProbe.java'),'utf8');
+ assert.match(core,/MAX_SAMPLES=250_000/); assert.match(core,/new double\[4\]/);
+ assert.match(probe,/不得用于动作/); assert.match(probe,/Arrays\.equals\(a\.pixels,b\.pixels\)/);
+ for (const code of [core,probe]) assert.doesNotMatch(code,/android\.|dispatchGesture|ProbeService|RunCoordinator|MediaProjection|java\.net/);
+});
+test('offline color grid matrix is bounded and emits no automatic scene decision',()=>{
+ const fs=require('node:fs'),path=require('node:path');
+ const core=fs.readFileSync(path.resolve(__dirname,'../tools/OfflineColorGridMatrix.java'),'utf8');
+ assert.match(core,/MAX_IMAGES=16/); assert.match(core,/MAX_IDENTITY_WORK=48_000_000L/);
+ assert.match(core,/不能证明独立、未见、地点或准确率/);
+ assert.match(core,/不选胜者、不排序、不分类或执行动作/);
+ assert.doesNotMatch(core,/android\.|dispatchGesture|ProbeService|RunCoordinator|MediaProjection|java\.net/);
+});
+test('offline gradient grid is bounded numeric exploration and does not control devices',()=>{
+ const fs=require('node:fs'),path=require('node:path');
+ const core=read('java/com/paodao/safeprobe/SceneGradientGrid.java');
+ const probe=fs.readFileSync(path.resolve(__dirname,'../tools/OfflineGradientProbe.java'),'utf8');
+ assert.match(core,/MAX_SAMPLES=250_000/); assert.match(core,/Double\.NaN/);
+ assert.match(probe,/无梯度不可视为零分/); assert.match(probe,/不判断地点、准确率或授权动作/);
+ for(const code of [core,probe]) assert.doesNotMatch(code,/android\.|dispatchGesture|ProbeService|RunCoordinator|MediaProjection|java\.net/);
+});
+test('offline wide-grid batch stays bounded and does not select scenes',()=>{
+ const fs=require('node:fs'),path=require('node:path');
+ const core=fs.readFileSync(path.resolve(__dirname,'../tools/OfflineWideGridBatch.java'),'utf8');
+ assert.match(core,/MAX_REGIONS=8,MAX_TARGETS=8/); assert.match(core,/MAX_BATCH=50_000_000L/);
+ assert.match(core,/OfflineWideLandmarkProbe\.compare/); assert.match(core,/不证明地点、真实位移、样本独立或准确率/);
+ assert.doesNotMatch(core,/android\.|dispatchGesture|ProbeService|RunCoordinator|MediaProjection|java\.net/);
+});
+test('offline common-shift groups stay bounded and do not select a scene',()=>{
+ const fs=require('node:fs'),path=require('node:path');
+ const core=fs.readFileSync(path.resolve(__dirname,'../tools/OfflineCommonGridBatch.java'),'utf8');
+ assert.match(core,/MAX_GROUPS=4,MAX_TARGETS=8/); assert.match(core,/MAX_BATCH=50_000_000L/);
+ assert.match(core,/LandmarkCommonShift\.compare/); assert.match(core,/同组来源选区不能重叠/);
+ assert.match(core,/不证明地点、真实位移、样本独立或准确率/);
+ assert.doesNotMatch(core,/android\.|dispatchGesture|ProbeService|RunCoordinator|MediaProjection|java\.net/);
+});
+test('offline sample version audit only checks bounded local file bytes',()=>{
+ const fs=require('node:fs'),path=require('node:path');
+ const code=fs.readFileSync(path.resolve(__dirname,'../tools/OfflineSampleVersionAudit.java'),'utf8');
+ assert.match(code,/MAX_FILES=32, MAX_FILE=8\*1024\*1024/); assert.match(code,/MAX_TOTAL=64L\*1024\*1024/);
+ assert.match(code,/MessageDigest\.getInstance\("SHA-256"\)/);
+ assert.match(code,/不判断截图地点、对局、独立性或使用历史/);
+ assert.doesNotMatch(code,/android\.|dispatchGesture|MediaProjection|java\.net|ProbeService/);
 });
