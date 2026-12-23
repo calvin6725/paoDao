@@ -11,6 +11,8 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
+import java.util.HashMap;
 import java.util.Set;
 import javax.imageio.ImageIO;
 import javax.imageio.ImageReader;
@@ -28,6 +30,7 @@ public final class OfflineSpawnCheck {
     }
     private static final class Item {
         final String label; final Path path;
+        OfflineAuditSession.SampleKey fingerprint;
         Item(String label,Path path) { this.label=label; this.path=path; }
     }
     private OfflineSpawnCheck() { }
@@ -84,13 +87,29 @@ public final class OfflineSpawnCheck {
             Set<String> names=new HashSet<>(bank.names());
             for (Item item:validation) if (!item.label.equals("<none>") && !item.label.equals("<unlabeled>") && !names.contains(item.label))
                 throw new IllegalArgumentException("验证标签不在候选中；负样本请标为<none>");
+            // First inspect labels for identical decoded pixels, independently of file order.
+            // Retain fingerprints only, not the images. Conflicting known labels make ALL
+            // copies unusable for conclusions; <unlabeled> itself asserts no identity.
+            Map<OfflineAuditSession.SampleKey,String> knownLabels=new HashMap<>();
+            Set<OfflineAuditSession.SampleKey> conflicts=new HashSet<>();
+            for (Item item:validation) {
+                item.fingerprint=read(item.path).fingerprint;
+                if (!item.label.equals("<unlabeled>")) {
+                    String previous=knownLabels.putIfAbsent(item.fingerprint,item.label);
+                    if (previous!=null && !previous.equals(item.label)) conflicts.add(item.fingerprint);
+                }
+            }
             OfflineAuditSession audit=new OfflineAuditSession();
-            int overlap=0,duplicate=0,unlabeled=0,ordinal=0; Set<OfflineAuditSession.SampleKey> seen=new HashSet<>();
+            int overlap=0,duplicate=0,unlabeled=0,conflicting=0,ordinal=0; Set<OfflineAuditSession.SampleKey> seen=new HashSet<>();
             out.println("离线指定区域实验：各搜索区域外未比较；结果仅供人工核对，不控制设备。");
             for (Item item:validation) {
                 ordinal++;
                 Image image=read(item.path);
+                if (!image.fingerprint.equals(item.fingerprint)) throw new IllegalArgumentException("验证图片在实验期间发生变化");
                 if (bank.usesSource(image.fingerprint)) { overlap++; out.println("跳过：疑似模板来源图"); continue; }
+                if (conflicts.contains(image.fingerprint)) {
+                    conflicting++; out.println("第"+ordinal+"张跳过：疑似相同像素有互相矛盾的人工标签，需人工核对。"); continue;
+                }
                 if (!seen.add(image.fingerprint)) { duplicate++; out.println("跳过：疑似重复验证图"); continue; }
                 List<OfflineSceneScanner.Candidate> candidates=bank.candidates("","","","",args[1],image.width,image.height);
                 long now=System.nanoTime()/1000000L;
@@ -106,7 +125,7 @@ public final class OfflineSpawnCheck {
                 out.println("人工标注="+item.label+"；结果="+result.state+(result.scene==null ? "" : "；候选="+result.scene));
             }
             out.println("计数：已记录="+audit.total()+"，来源重叠跳过="+overlap+"，重复跳过="+duplicate
-                    +"，未标注仅观察="+unlabeled
+                    +"，未标注仅观察="+unlabeled+"，标签冲突跳过="+conflicting
                     +"，正确场景="+audit.count(RecognitionAudit.Verdict.CORRECT_SCENE)
                     +"，正确排除="+audit.count(RecognitionAudit.Verdict.CORRECT_NONE)
                     +"，误报="+audit.count(RecognitionAudit.Verdict.FALSE_POSITIVE)

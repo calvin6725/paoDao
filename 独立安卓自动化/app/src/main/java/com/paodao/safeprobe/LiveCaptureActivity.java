@@ -21,8 +21,7 @@ public final class LiveCaptureActivity extends Activity {
     private final Runnable refresh=new Runnable() { @Override public void run() {
         if (status!=null) {
             LiveCaptureSession.Status s=LiveCaptureSession.INSTANCE.status(session);
-            long age=SystemClock.elapsedRealtime()-s.updatedMs;
-            status.setText(s.message+(s.active && age>1000 ? "（结果超过1秒未更新，不可视为当前画面）" : ""));
+            status.setText(LiveCaptureSession.captureStatusText(s,SystemClock.elapsedRealtime()));
             if (history!=null) history.setText(LiveCaptureSession.historyText(s,SystemClock.elapsedRealtime()));
             if (diagnostics!=null) diagnostics.setText(LiveCaptureSession.lastComparisonText(s,SystemClock.elapsedRealtime())+"\n"+LiveCaptureMetrics.text(s.metrics));
             handler.postDelayed(this,500);
@@ -66,7 +65,20 @@ public final class LiveCaptureActivity extends Activity {
     }
     private void stop(String message) {
         LiveCaptureSession.INSTANCE.stop(session,message,SystemClock.elapsedRealtime());
-        stopService(new Intent(this,LiveCaptureService.class));
+        // A stale page must not stop a newer session sharing the same service class.
+        // Invalidate this token first; the service independently checks the token before cleanup.
+        if (started) {
+            started=false;
+            try {
+                Intent request=new Intent(this,LiveCaptureService.class).setAction(LiveCaptureService.STOP)
+                        .putExtra(LiveCaptureService.SESSION,session);
+                startForegroundService(request);
+            } catch (RuntimeException ex) {
+                // The in-memory session is invalidated, but OS resource release is not confirmed here.
+                message="停止请求未能送达服务；请使用系统屏幕共享停止控件，并确认共享指示已消失。";
+                LiveCaptureSession.INSTANCE.annotateStopped(session,message,SystemClock.elapsedRealtime());
+            }
+        }
         if (status!=null) status.setText(message);
         LiveCaptureSession.Status s=LiveCaptureSession.INSTANCE.status(session);
         if (history!=null) history.setText(LiveCaptureSession.historyText(s,SystemClock.elapsedRealtime()));
@@ -77,7 +89,7 @@ public final class LiveCaptureActivity extends Activity {
     @Override protected void onSaveInstanceState(Bundle out) { out.putLong("live_session",session); out.putBoolean("requesting",requesting); out.putBoolean("started",started); super.onSaveInstanceState(out); }
     @Override protected void onDestroy() {
         handler.removeCallbacks(refresh);
-        if (isFinishing()) { stop("页面已关闭，采集已停止。"); LiveCaptureSession.INSTANCE.clearHistory(session); }
+        if (isFinishing()) { stop("页面已关闭，已请求停止采集；请确认系统屏幕共享指示已消失。"); LiveCaptureSession.INSTANCE.clearHistory(session); }
         super.onDestroy();
     }
 }

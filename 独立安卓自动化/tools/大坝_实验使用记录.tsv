@@ -1,0 +1,21 @@
+# 历史文件名使用记录，非当前字节版本身份的证明；同名替换、重编码或同局仍可能发生数据泄漏。
+# 人工保守记录：used=曾用于方法、选区、参数或结果探索；not_used=人工记录未用于这些用途；unknown=未知。
+# 仅记录现有已探索的图片；这不是证明图片独立、完整或未见的证据。
+1.jpg	used
+1B.jpg	used
+1C.jpg	used
+8.jpg	used
+8B.jpg	used
+8C.jpg	used
+12.jpg	used
+12B.jpg	used
+12C.jpg	used
+12D.jpg	used
+12E.jpg	used
+# 已核对文件版本，但未使用 12F 做选区、方法或结果探索；为防未知历史，先标 unknown。
+12F.jpg	unknown
+6.jpg	used
+6B.jpg	used
+# 6/6B 已用于 6c9a711 版本的颜色网格及固定区域共同偏移探索，不能作这些方法的未见验证。
+# 13.jpg 已用于与6组的固定参数对照；不能作为这些方法的未见验证。
+13.jpg	used

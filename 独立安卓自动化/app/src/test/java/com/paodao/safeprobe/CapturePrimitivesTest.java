@@ -40,4 +40,18 @@ public class CapturePrimitivesTest {
         box.expire(old); assertEquals(CaptureInbox.State.READY,box.status(next,22).state);
         assertEquals(2,box.take(next,23).pixels[0]);
     }
+    @Test public void separatelyCapturedFramesCanBeUsedForManualStaticPatchComparison() {
+        int a=0xff202020,b=0xff505050,c=0xff808080,d=0xffe0e0e0;
+        int[] source={a,b,0xff000000,c,d,0xff000000};
+        CaptureInbox box=new CaptureInbox(); long first=box.begin(100);
+        assertTrue(box.complete(first,3,2,source,110)); CaptureInbox.Frame frame=box.take(first,111); assertNotNull(frame);
+        int[] pixels={frame.pixels[0],frame.pixels[1],frame.pixels[3],frame.pixels[4]};
+        LandmarkPatch patch=new LandmarkPatch(pixels,2,2,frame.width,frame.height,0,0,OfflineAuditSession.fingerprint(frame.pixels,frame.width,frame.height));
+        long second=box.begin(120); int[] target=source.clone(); target[2]=0xffffffff;
+        assertTrue(box.complete(second,3,2,target,130)); CaptureInbox.Frame comparison=box.take(second,131); assertNotNull(comparison);
+        LandmarkCorrelation.Result r=patch.compare(comparison.pixels,comparison.width,comparison.height,0);
+        assertTrue(r.available); assertEquals(1.0,r.score,0.000001);
+        // Identical patch in another frame is not proof of independent scene identity or permission to act.
+        assertNull(box.take(second,132));
+    }
 }

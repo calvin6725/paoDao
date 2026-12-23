@@ -51,4 +51,18 @@ public class OfflineLootRehearsalTest {
         r=ready(); r.lootEvent(OfflineLootRehearsal.Event.BEGIN_SEARCH,SimulationScenario.create(SimulationScenario.Kind.TIME_INSUFFICIENT)); assertEquals("EARLY_EXIT_NOT_READY",r.reason());
         r=ready(); r.lootEvent(OfflineLootRehearsal.Event.BEGIN_SEARCH,SimulationScenario.create(SimulationScenario.Kind.SETTLEMENT)); assertEquals("UNEXPECTED_SETTLEMENT",r.reason());
     }
+    @Test public void parentStopEndsUnfinishedLootWithoutCreatingAnOutcome() {
+        OfflineRouteRehearsal r=ready(); event(r,OfflineLootRehearsal.Event.BEGIN_SEARCH);
+        event(r,OfflineLootRehearsal.Event.FOUND); event(r,OfflineLootRehearsal.Event.BEGIN_PICKUP);
+        r.stop(); assertEquals(OfflineRunSession.Phase.SAFE_STOP,r.phase());
+        assertEquals(OfflineLootRehearsal.State.STOPPED,r.lootState()); assertNull(r.lootOutcome());
+        event(r,OfflineLootRehearsal.Event.PICKUP_VERIFIED); assertEquals(OfflineLootRehearsal.State.STOPPED,r.lootState());
+        assertNull(r.lootOutcome()); assertEquals(0,r.completedSteps());
+    }
+    @Test public void parentStopPreservesCompletedSyntheticLootAsHistory() {
+        OfflineRouteRehearsal r=ready(); event(r,OfflineLootRehearsal.Event.BEGIN_SEARCH); event(r,OfflineLootRehearsal.Event.EMPTY);
+        r.stop(); assertEquals(OfflineLootRehearsal.State.DONE,r.lootState());
+        assertEquals(OfflineLootRehearsal.Outcome.EMPTY,r.lootOutcome()); assertEquals(0,r.completedSteps());
+    }
+
 }

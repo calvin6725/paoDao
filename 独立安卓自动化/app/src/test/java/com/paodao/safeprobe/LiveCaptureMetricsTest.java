@@ -39,6 +39,7 @@ public class LiveCaptureMetricsTest {
         assertFalse(s.frameEvent(id,LiveCaptureMetrics.Event.ACQUIRED));
         assertFalse(s.frameResult(id,FrameRecognition.State.STABLE,SceneCandidatePreview.State.CANDIDATE));
         assertEquals(1,s.status(id).metrics.acquired);
+        assertTrue(s.serviceCleanupFinished(id));
         long next=session(s,30); assertEquals(0,s.status(next).metrics.acquired);
         assertNull(s.status(next).lastComparison); assertNull(s.status(id).metrics);
         s.clearHistory(id); assertNotNull(s.status(next).metrics);
@@ -70,6 +71,7 @@ public class LiveCaptureMetricsTest {
         session.stop(id,"stopped",2200);
         now[0]=2201; FrameRecognition.Result late=recognition.accept(8,2201,new int[]{-1},1,1,false);
         assertFalse(session.frameResult(id,late,2201)); assertEquals(3,session.status(id).metrics.longestStreak);
+        assertTrue(session.serviceCleanupFinished(id));
         long next=session(session,2300); assertEquals(0,session.status(next).metrics.longestStreak);
         assertEquals(-1,session.status(next).metrics.minGapMs);
     }
@@ -111,6 +113,7 @@ public class LiveCaptureMetricsTest {
         s.stop(id,"stopped",4100); assertEquals(5,s.status(id).metrics.interruptedPartial);
         now[0]=4200; FrameRecognition.Result late=recognition.accept(12,4200,new int[]{-1},1,1,false);
         assertFalse(s.frameResult(id,late,4200)); assertEquals(5,s.status(id).metrics.interruptedPartial);
+        assertTrue(s.serviceCleanupFinished(id));
         long next=session(s,4300); assertEquals(0,s.status(next).metrics.interruptedPartial);
     }
     @Test public void lastPartialStreakDoesNotInventAnInterruptionWhenNoMoreFramesArrive() {
@@ -164,9 +167,29 @@ public class LiveCaptureMetricsTest {
         LiveCaptureMetrics.Snapshot old=s.status(id).metrics;
         assertEquals(1,old.windowCallbacks); assertEquals(1,old.windowEmpty);
         assertEquals(0,old.windowAcquired); assertEquals(200,old.maxDurationMs);
+        assertTrue(s.serviceCleanupFinished(id));
         long next=session(s,30); s.claim(next);
         assertEquals(0,s.status(next).metrics.windowCallbacks);
         assertEquals(0,s.status(next).metrics.durationSamples);
         assertFalse(s.comparisonCompleted(id,1));
     }
+    @Test public void completedComparisonPublishesTextAndMetricsTogetherOrNotAtAll() {
+        final long[] now={10}; LiveCaptureSession s=new LiveCaptureSession(); long id=session(s,1);
+        FrameRecognition recognition=new FrameRecognition(1,1,Collections.singletonList(
+                new OfflineSceneScanner.Candidate("A",new int[]{-1},1,1,0,0,1,1,10000,0)),()->now[0]);
+        FrameRecognition.Result result=recognition.accept(1,10,new int[]{-1},1,1,false);
+        assertFalse(s.publishCompleted(id,result,10,2,10)); s.claim(id);
+        assertTrue(s.frameEvent(id,LiveCaptureMetrics.Event.CALLBACK));
+        assertFalse(s.publishCompleted(id,result,10,-1,10));
+        assertEquals(0,s.status(id).metrics.compared); assertNull(s.status(id).lastComparison);
+        assertEquals(1,s.status(id).metrics.windowCallbacks);
+        assertTrue(s.publishCompleted(id,result,10,2,10)); LiveCaptureSession.Status snap=s.status(id);
+        assertEquals(1,snap.metrics.compared); assertEquals(1,snap.metrics.collecting);
+        assertEquals(0,snap.metrics.windowCallbacks); assertEquals(2,snap.metrics.maxDurationMs);
+        assertNotNull(snap.lastComparison); assertEquals(10,snap.lastComparisonMs);
+        assertFalse(s.publishCompleted(id,result,10,2,9));
+        s.stop(id,"stopped",11); assertFalse(s.publishCompleted(id,result,10,2,12));
+        assertEquals(1,s.status(id).metrics.compared); assertEquals(snap.lastComparison,s.status(id).lastComparison);
+    }
+
 }

@@ -42,4 +42,17 @@ public class OfflineExitRehearsalTest {
         r=complete(true); r.exitEvent(OfflineExitRehearsal.Event.ARRIVE,SimulationScenario.create(SimulationScenario.Kind.INVENTORY_UNCERTAIN)); assertEquals("INVENTORY_UNCERTAIN",r.reason());
         r=complete(true); r.verifyResult(OfflineRunSession.Outcome.EXTRACTED,true,SimulationScenario.create(SimulationScenario.Kind.USER_STOP)); assertEquals("USER_STOP",r.reason());
     }
+    @Test public void parentSafetyStopEndsUnfinishedExitAndLateEventsDoNothing() {
+        OfflineRouteRehearsal r=complete(true); event(r,OfflineExitRehearsal.Event.ARRIVE);
+        event(r,OfflineExitRehearsal.Event.EXIT_AVAILABLE); event(r,OfflineExitRehearsal.Event.BEGIN_EXIT);
+        r.exitEvent(OfflineExitRehearsal.Event.EXIT_PROGRESS_CONFIRMED,SimulationScenario.create(SimulationScenario.Kind.INVENTORY_UNCERTAIN));
+        assertEquals("INVENTORY_UNCERTAIN",r.reason()); assertEquals(OfflineExitRehearsal.State.STOPPED,r.exitState());
+        event(r,OfflineExitRehearsal.Event.EXIT_PROGRESS_CONFIRMED); assertEquals(OfflineExitRehearsal.State.STOPPED,r.exitState());
+        assertNull(r.outcome());
+    }
+    @Test public void unfinishedExitIsStoppedWhenParentIsStoppedDirectly() {
+        OfflineRouteRehearsal r=complete(true); event(r,OfflineExitRehearsal.Event.ARRIVE); r.stop();
+        assertEquals(OfflineRunSession.Phase.SAFE_STOP,r.phase()); assertEquals(OfflineExitRehearsal.State.STOPPED,r.exitState());
+    }
+
 }

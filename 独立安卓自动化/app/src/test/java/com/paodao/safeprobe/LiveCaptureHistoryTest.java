@@ -29,6 +29,7 @@ public class LiveCaptureHistoryTest {
     }
     @Test public void newSessionAndLeavingPageClearPrivateHistory() {
         LiveCaptureSession s=new LiveCaptureSession(); long old=create(s,1); s.claim(old); s.publishRecognition(old,"A","A",2); s.stop(old,"done",3);
+        assertTrue(s.serviceCleanupFinished(old));
         long next=create(s,4); assertNull(s.status(next).lastStableScene); assertNull(s.status(old).lastStableScene);
         s.claim(next); s.publishRecognition(next,"B","B",5); s.clearHistory(old); assertEquals("B",s.status(next).lastStableScene);
         s.clearHistory(next); assertNull(s.status(next).lastStableScene);
@@ -51,5 +52,30 @@ public class LiveCaptureHistoryTest {
         assertEquals(FrameRecognition.State.UNDECIDED,unknown.state);
         assertTrue(s.publishRecognition(id,unknown.state.name(),null,14));
         s.stop(id,"done",15); assertEquals("安全测试",s.status(id).lastStableScene);
+    }
+    @Test public void currentStatusSeparatesWaitingFromLastComparisonAndPreservesStopReason() {
+        LiveCaptureSession s=new LiveCaptureSession(); long id=create(s,10);
+        assertTrue(LiveCaptureSession.captureStatusText(s.status(id),5000).contains("尚无已完成比较"));
+        assertFalse(LiveCaptureSession.captureStatusText(s.status(id),5000).contains("超过1秒没有完成"));
+        s.claim(id); s.publishRecognition(id,"该帧没有匹配",null,100);
+        assertTrue(LiveCaptureSession.captureStatusText(s.status(id),1100).contains("最近一次比较已完成"));
+        String waiting=LiveCaptureSession.captureStatusText(s.status(id),1101);
+        assertTrue(waiting.contains("超过1秒没有完成新比较"));
+        assertTrue(waiting.contains("原因未确定")); assertFalse(waiting.contains("该帧没有匹配"));
+        assertTrue(LiveCaptureSession.lastComparisonText(s.status(id),1101).contains("该帧没有匹配"));
+        assertTrue(LiveCaptureSession.captureStatusText(s.status(id),99).contains("时间不可用"));
+        s.stop(id,"已请求停止。请确认共享指示消失。",1200);
+        assertEquals("已请求停止。请确认共享指示消失。",LiveCaptureSession.captureStatusText(s.status(id),9000));
+        assertTrue(LiveCaptureSession.lastComparisonText(s.status(id),9000).contains("该帧没有匹配"));
+        assertTrue(s.serviceCleanupFinished(id));
+        long next=create(s,9001); assertTrue(LiveCaptureSession.captureStatusText(s.status(next),9002).contains("尚无已完成比较"));
+    }
+    @Test public void invalidFrameWithUnknownPredictionIsNeverPresentedAsNoMatch() {
+        assertTrue(LiveCaptureSession.comparisonDescription(FrameRecognition.State.UNDECIDED,SceneCandidatePreview.State.UNKNOWN,null).contains("没有匹配"));
+        assertTrue(LiveCaptureSession.comparisonDescription(FrameRecognition.State.INVALID,SceneCandidatePreview.State.UNKNOWN,null).contains("无效"));
+        assertTrue(LiveCaptureSession.comparisonDescription(FrameRecognition.State.INVALID,SceneCandidatePreview.State.CONFLICT,null).contains("无效"));
+        assertTrue(LiveCaptureSession.comparisonDescription(FrameRecognition.State.UNDECIDED,SceneCandidatePreview.State.CONFLICT,null).contains("冲突"));
+        assertTrue(LiveCaptureSession.comparisonDescription(FrameRecognition.State.STABLE,SceneCandidatePreview.State.CANDIDATE,"A").contains("A"));
+        assertTrue(LiveCaptureSession.comparisonDescription(FrameRecognition.State.STABLE,SceneCandidatePreview.State.CANDIDATE,null).contains("无效"));
     }
 }
