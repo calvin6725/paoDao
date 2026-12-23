@@ -1217,3 +1217,12 @@ test('rehearsal requires explicit route finish before any simulated result',()=>
  assert.match(verify,/safety\.next==SafetyDecision\.Next\.SAFE_STOP \? safety\.reason\.name\(\) : "EXIT_NOT_CONFIRMED"/);
  assert.doesNotMatch(route,/android\.|dispatchGesture|MediaProjection|ProbeService|java\.net/);
 });
+test('offline rehearsal invalid events preserve safety priority and do not forge user stop',()=>{
+ const r=read('java/com/paodao/safeprobe/OfflineRouteRehearsal.java');
+ for (const why of ['BEGIN_NOT_READY','NO_ACTIVE_STEP','ROUTE_NOT_READY','RESULT_NOT_READY']) {
+  assert.match(r,new RegExp('if \\(!haltOnUnsafeDuringStep\\(observation\\)\\) haltInvalid\\("'+why+'"\\)'));
+ }
+ assert.match(r,/haltInvalid\(steps\.stopReason\(\)==null \? "STEP_BEGIN_FAILED" : steps\.stopReason\(\)\)/);
+ assert.match(r,/public void stop\(\) \{ session\.step\(event\(OfflineRunSession\.EventType\.STOP/);
+ assert.doesNotMatch(r,/android\.|dispatchGesture|MediaProjection|ProbeService|java\.net/);
+});
