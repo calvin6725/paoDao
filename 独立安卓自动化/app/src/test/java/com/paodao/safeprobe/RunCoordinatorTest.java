@@ -187,4 +187,16 @@ public class RunCoordinatorTest {
         assertFalse(coordinator.verify(exit,stable("spawn",10,111),RunStepEvidenceGate.Evidence.EXIT_SETTLED,113,safe(SafetyDecision.Inventory.NONE,true)));
     }
 
+    @Test public void oldInventoryChangeCannotStartTheNextSimulatedPickup() {
+        RunCoordinator c=new RunCoordinator(plan()); SceneStability.Result spawn=stable("spawn",1,100);
+        assertTrue(c.identify(spawn,102,safe(SafetyDecision.Inventory.NONE,false)));
+        RunCoordinator.Request move=begin(c,spawn,103); SceneStability.Result box=stable("box",4,106);
+        assertTrue(c.verify(move,box,RunStepEvidenceGate.Evidence.MOVE_ANCHOR,108,safe(SafetyDecision.Inventory.NONE,false)));
+        RunCoordinator.Request search=begin(c,box,109); SceneStability.Result menu=stable("menu",7,112);
+        assertTrue(c.verify(search,menu,RunStepEvidenceGate.Evidence.SEARCH_FOUND,114,safe(SafetyDecision.Inventory.NONE,false)));
+        assertNull(c.request(menu,115,safe(SafetyDecision.Inventory.VERIFIED_CHANGE,false)));
+        assertEquals(RunCoordinator.State.STOPPED,c.state()); assertEquals("PICKUP_BASELINE_NOT_CLEAR",c.reason());
+        assertNull(c.request(menu,116,safe(SafetyDecision.Inventory.NONE,false)));
+    }
+
 }

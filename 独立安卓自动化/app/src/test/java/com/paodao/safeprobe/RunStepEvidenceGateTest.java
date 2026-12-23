@@ -135,4 +135,27 @@ public class RunStepEvidenceGateTest {
         assertTrue(gate.verify(ticket,stable(new SceneStability(),"result",4,105),RunStepEvidenceGate.Evidence.EXIT_SETTLED,107,safety(SafetyDecision.Inventory.NONE,true,true)));
     }
 
+    @Test public void pickupRejectsPreviousVerifiedChangeBeforeRequest() {
+        SceneStability.Result before=stable(new SceneStability(),"menu",1,100);
+        RunStepEvidenceGate gate=new RunStepEvidenceGate(RunStepEvidenceGate.Kind.PICKUP,"menu","menu",5000);
+        assertNull(gate.request(before,102,safety(SafetyDecision.Inventory.VERIFIED_CHANGE,false,true)));
+        assertEquals(RunStepEvidenceGate.State.STOPPED,gate.state()); assertEquals("PICKUP_BASELINE_NOT_CLEAR",gate.reason());
+        assertNull(gate.request(before,103,safety(SafetyDecision.Inventory.NONE,false,true)));
+    }
+    @Test public void pickupAcceptsOnlyExplicitNoChangeBaselineAndStillNeedsLaterVerifiedChange() {
+        SceneStability.Result before=stable(new SceneStability(),"menu",1,100),after=stable(new SceneStability(),"menu",4,105);
+        for (SafetyDecision.Inventory baseline:new SafetyDecision.Inventory[]{SafetyDecision.Inventory.NONE,SafetyDecision.Inventory.SKIPPED_NO_CHANGE}) {
+            RunStepEvidenceGate gate=new RunStepEvidenceGate(RunStepEvidenceGate.Kind.PICKUP,"menu","menu",5000);
+            RunStepEvidenceGate.Ticket ticket=gate.request(before,102,safety(baseline,false,true));
+            assertNotNull(ticket); assertTrue(gate.submitted(ticket,true,103)); assertTrue(gate.callback(ticket,true,104));
+            assertFalse(gate.verify(ticket,after,RunStepEvidenceGate.Evidence.PICKUP_VERIFIED,107,safety(baseline,false,true)));
+            assertEquals("WRONG_OR_UNVERIFIED_EVIDENCE",gate.reason());
+        }
+    }
+    @Test public void pickupInventoryUncertaintyRetainsSafetyPriority() {
+        RunStepEvidenceGate gate=new RunStepEvidenceGate(RunStepEvidenceGate.Kind.PICKUP,"menu","menu",5000);
+        assertNull(gate.request(stable(new SceneStability(),"menu",1,100),102,safety(SafetyDecision.Inventory.UNCERTAIN_AFTER_CHANGE,false,true)));
+        assertEquals("INVENTORY_UNCERTAIN",gate.reason());
+    }
+
 }

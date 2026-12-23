@@ -623,6 +623,7 @@ test('future run coordination remains pure and has no device, capture or input a
  assert.match(coordinator,/SEARCH_EMPTY && pickupFollows/);
  assert.match(coordinator,/FOUND_WITHOUT_PICKUP_POLICY/);
  assert.match(gate,/UNCERTAIN|UNCERTAINTY/);
+ assert.match(gate,/PICKUP_BASELINE_NOT_CLEAR/); assert.match(gate,/Inventory\.SKIPPED_NO_CHANGE/);
  assert.match(gate,/after\.firstCapturedMs<=callbackTime/);
  assert.match(gate,/kind==Kind\.EXIT && evidence==Evidence\.EXIT_SETTLED && after\.firstCapturedMs<=lastCaptured/);
  assert.match(gate,/EXIT_PROGRESS\) return false/);

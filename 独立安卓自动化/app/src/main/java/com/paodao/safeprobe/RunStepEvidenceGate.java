@@ -44,6 +44,12 @@ public final class RunStepEvidenceGate {
     public Ticket request(SceneStability.Result before,long now,SafetyDecision.Observation observation) {
         if (state!=State.READY) return null;
         if (!checkTime(now) || !safe(observation,false)) return null;
+        // A pickup must begin with a cleared no-change baseline; otherwise a previously reported
+        // VERIFIED_CHANGE could be mistaken for evidence of this pickup. This is not provenance proof.
+        if (kind==Kind.PICKUP && observation.inventory!=SafetyDecision.Inventory.NONE &&
+                observation.inventory!=SafetyDecision.Inventory.SKIPPED_NO_CHANGE) {
+            halt("PICKUP_BASELINE_NOT_CLEAR"); return null;
+        }
         if (!Boolean.TRUE.equals(observation.touchIdle) || !Boolean.TRUE.equals(observation.anchorVerified) ||
                 (kind==Kind.EXIT && !Boolean.TRUE.equals(observation.exitAvailable)) ||
                 !fresh(before,now) || !expectedBefore.equals(before.scene) || now>Long.MAX_VALUE-timeoutMs) {
