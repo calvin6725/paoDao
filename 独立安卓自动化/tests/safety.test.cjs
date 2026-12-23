@@ -1109,3 +1109,16 @@ test('annular map comparison is bounded and remains disconnected from live actio
  assert.doesNotMatch(read('java/com/paodao/safeprobe/FrameRecognition.java'),/AnnularCorrelation/);
  assert.doesNotMatch(read('java/com/paodao/safeprobe/LiveCaptureService.java'),/AnnularCorrelation/);
 });
+test('manual annular map reference is bounded and never connected to capture or actions',()=>{
+ const ui=read('java/com/paodao/safeprobe/ImageMatchActivity.java');
+ const ref=read('java/com/paodao/safeprobe/AnnularMapReference.java');
+ assert.match(ref,/WIDTH=1280,HEIGHT=579,CX=166,CY=115,INNER=16,OUTER=60,STEP=2,SEARCH=4/);
+ assert.match(ref,/AnnularCorrelation\.compare\(crop,other,SIDE,SIDE,HALF,HALF/);
+ assert.match(ref,/sourceKey\.equals\(OfflineAuditSession\.fingerprint/); assert.match(ref,/Arrays\.equals\(crop,other\)/);
+ assert.doesNotMatch(ref,/android\.|dispatchGesture|MediaProjection|ProbeService|java\.net/);
+ for (const b of ['annularSet','annularCompare','annularClear']) assert.match(ui,new RegExp(b+'\\.setEnabled\\(!value\\)'));
+ assert.match(ui,/AnnularMapReference\.create\(source\.pixels,source\.width,source\.height\)/);
+ assert.match(ui,/reference\.compare\(target\.pixels,target\.width,target\.height\)/);
+ assert.match(ui,/高分不判断地点，不参与实时识别或动作/);
+ for (const f of ['FrameRecognition.java','LiveCaptureService.java','RunCoordinator.java']) assert.doesNotMatch(read('java/com/paodao/safeprobe/'+f),/AnnularMapReference/);
+});

@@ -50,13 +50,14 @@ public final class ImageMatchActivity extends Activity {
     private Image frame,template;
     private LandmarkPatch landmarkPatch;
     private SceneColorGridReference colorReference;
-    private TextView status, selection, bankStatus, auditStatus,coverageStatus,auditBreakdown,landmarkGroupStatus,colorReferenceStatus,staticCandidateStatus;
+    private AnnularMapReference annularReference;
+    private TextView status, selection, bankStatus, auditStatus,coverageStatus,auditBreakdown,landmarkGroupStatus,colorReferenceStatus,staticCandidateStatus,annularStatus;
     private Spinner expectedScene,templateToRemove;
     private DiagnosticPreview preview;
     private RadioGroup selectionMode;
     private RadioButton selectTemplate, selectSearch;
     private CheckBox saveCandidateRegion;
-    private Button landmarkCompare,captureImage,landmarkAdd,landmarkGroupCompare,landmarkCommonCompare,landmarkGroupRemove,landmarkGroupClear,colorReferenceSet,colorReferenceRoi,colorReferenceCompare,colorReferenceClear,staticCandidateAdd,staticCandidateCompare,staticCandidateClear;
+    private Button landmarkCompare,captureImage,landmarkAdd,landmarkGroupCompare,landmarkCommonCompare,landmarkGroupRemove,landmarkGroupClear,colorReferenceSet,colorReferenceRoi,colorReferenceCompare,colorReferenceClear,annularSet,annularCompare,annularClear,staticCandidateAdd,staticCandidateCompare,staticCandidateClear;
     private Button chooseFrame,chooseTemplate,live,run,crop,exportTemplate,clearRegion,addScene,clearScenes,scanScenes,clearAudit,checkCoverage,removeScene,captureFrame,previewCandidate;
     private EditText left, top, right, bottom, threshold, cropLeft, cropTop, cropRight, cropBottom, sceneName,staticCandidateNote;
     private volatile boolean destroyed;
@@ -128,6 +129,13 @@ public final class ImageMatchActivity extends Activity {
         colorReferenceCompare.setOnClickListener(v -> compareColorReference());
         colorReferenceClear=new Button(this); colorReferenceClear.setText("清空颜色参考"); root.addView(colorReferenceClear);
         colorReferenceClear.setOnClickListener(v -> { colorReference=null; renderColorReference(); status.setText("已清空颜色参考；不影响其他模板或候选。"); });
+        annularStatus=new TextView(this); annularStatus.setText("小地图环形实验：无参考；仅1280×579固定布局，结果不是地点判断。"); root.addView(annularStatus);
+        annularSet=new Button(this); annularSet.setText("设置小地图环形参考（仅静态图）"); root.addView(annularSet);
+        annularSet.setOnClickListener(v -> setAnnularReference());
+        annularCompare=new Button(this); annularCompare.setText("对照当前画面的小地图环形区域"); root.addView(annularCompare);
+        annularCompare.setOnClickListener(v -> compareAnnularReference());
+        annularClear=new Button(this); annularClear.setText("清空小地图环形参考"); root.addView(annularClear);
+        annularClear.setOnClickListener(v -> { annularReference=null; renderAnnularReference(); status.setText("已清空小地图环形参考。"); });
         staticCandidateStatus=new TextView(this); staticCandidateStatus.setText("多候选静态实验：0/4。先从当前画面加入至少两块区域，再添加候选；编号按添加顺序，需自行记录地点。"); root.addView(staticCandidateStatus);
         staticCandidateNote=new EditText(this); staticCandidateNote.setSingleLine(true);
         staticCandidateNote.setHint("候选人工备注（可留空，最多40字）"); staticCandidateNote.setFilters(new InputFilter[]{new InputFilter.LengthFilter(40)}); root.addView(staticCandidateNote);
@@ -446,6 +454,42 @@ public final class ImageMatchActivity extends Activity {
             runOnUiThread(() -> { if (!destroyed) { busy(false); status.setText(text); } });
         });
     }
+    private void renderAnnularReference() {
+        annularStatus.setText(annularReference==null ? "小地图环形实验：无参考；仅1280×579固定布局，结果不是地点判断。" :
+                "小地图环形实验：已保存129×129参考局部，中心(166,115)，内/外半径16/60，步长2，搜索±4；仅页面内存，不判断地点。");
+    }
+    private void setAnnularReference() {
+        if (frame==null) { status.setText("请先选择参考画面。"); return; }
+        final Image source=frame; busy(true); status.setText("正在准备小地图环形参考……");
+        worker.execute(() -> {
+            AnnularMapReference result=null; String failure=null;
+            try { result=AnnularMapReference.create(source.pixels,source.width,source.height); }
+            catch (IllegalArgumentException ex) { failure=ex.getMessage(); }
+            catch (RuntimeException ex) { failure="图片或计算异常"; }
+            final AnnularMapReference value=result; final String error=failure;
+            runOnUiThread(() -> { if (!destroyed) {
+                if (value!=null) annularReference=value; renderAnnularReference(); busy(false);
+                status.setText(value!=null ? "已保存参考局部；请选择另一张同尺寸静态画面。此参考不识别地点。" : "未设置环形参考："+error+"；保留原参考。");
+            } });
+        });
+    }
+    private void compareAnnularReference() {
+        if (frame==null || annularReference==null) { status.setText("请先设置环形参考，再选择另一张同尺寸画面。"); return; }
+        final Image target=frame; final AnnularMapReference reference=annularReference;
+        busy(true); status.setText("正在对照小地图环形区域……");
+        worker.execute(() -> {
+            String message;
+            try {
+                AnnularCorrelation.Result r=reference.compare(target.pixels,target.width,target.height);
+                if (!r.available) message="环形区域无可用分数（低纹理）。";
+                else message=String.format(java.util.Locale.ROOT,"环形相关 %.4f；偏移 (%d,%d)；采样 %d，有分 %d/%d，%s。",
+                        r.score,r.dx,r.dy,r.samples,r.scored,r.positions,r.boundary ? "位于搜索边界" : "不在搜索边界");
+            } catch (IllegalArgumentException ex) { message="实验未完成："+ex.getMessage()+"。"; }
+            catch (RuntimeException ex) { message="实验未完成：图片或计算异常。"; }
+            final String text=message+" 仅静态探索；UI、缩放和位置可能变化，高分不判断地点，不参与实时识别或动作。";
+            runOnUiThread(() -> { if (!destroyed) { busy(false); status.setText(text); } });
+        });
+    }
     private void renderStaticCandidates() {
         StringBuilder text=new StringBuilder("多候选静态实验："+staticCandidates.size()+"/4。编号按添加顺序；需自行记录来源图片及地点。更换来源前请清空并重建多区域选区。来源像素坐标（右、下不包含，不是触控坐标）：");
         for (int c=0;c<staticCandidates.size();c++) {
@@ -708,7 +752,7 @@ public final class ImageMatchActivity extends Activity {
         if (value) preview.cancelSelection();
         preview.setEnabled(!value); selectTemplate.setEnabled(!value); selectSearch.setEnabled(!value);
         chooseFrame.setEnabled(!value); chooseTemplate.setEnabled(!value); live.setEnabled(!value); captureFrame.setEnabled(!value); captureImage.setEnabled(!value); previewCandidate.setEnabled(!value); crop.setEnabled(!value);
-        exportTemplate.setEnabled(!value); clearRegion.setEnabled(!value); run.setEnabled(!value); landmarkCompare.setEnabled(!value); landmarkAdd.setEnabled(!value); landmarkGroupCompare.setEnabled(!value); landmarkCommonCompare.setEnabled(!value); landmarkGroupRemove.setEnabled(!value); landmarkGroupClear.setEnabled(!value); colorReferenceSet.setEnabled(!value); colorReferenceRoi.setEnabled(!value); colorReferenceCompare.setEnabled(!value); colorReferenceClear.setEnabled(!value); staticCandidateAdd.setEnabled(!value); staticCandidateCompare.setEnabled(!value); staticCandidateClear.setEnabled(!value);
+        exportTemplate.setEnabled(!value); clearRegion.setEnabled(!value); run.setEnabled(!value); landmarkCompare.setEnabled(!value); landmarkAdd.setEnabled(!value); landmarkGroupCompare.setEnabled(!value); landmarkCommonCompare.setEnabled(!value); landmarkGroupRemove.setEnabled(!value); landmarkGroupClear.setEnabled(!value); colorReferenceSet.setEnabled(!value); colorReferenceRoi.setEnabled(!value); colorReferenceCompare.setEnabled(!value); colorReferenceClear.setEnabled(!value); annularSet.setEnabled(!value); annularCompare.setEnabled(!value); annularClear.setEnabled(!value); staticCandidateAdd.setEnabled(!value); staticCandidateCompare.setEnabled(!value); staticCandidateClear.setEnabled(!value);
         addScene.setEnabled(!value); saveCandidateRegion.setEnabled(!value); removeScene.setEnabled(!value); templateToRemove.setEnabled(!value); clearScenes.setEnabled(!value); scanScenes.setEnabled(!value); clearAudit.setEnabled(!value); checkCoverage.setEnabled(!value); expectedScene.setEnabled(!value);
         for (EditText input : new EditText[]{left,top,right,bottom,threshold,cropLeft,cropTop,cropRight,cropBottom,sceneName,staticCandidateNote}) input.setEnabled(!value);
     }
@@ -717,5 +761,5 @@ public final class ImageMatchActivity extends Activity {
     }
     private String size(Image image) { return image == null ? "未选择" : image.width+" × "+image.height; }
     @Override protected void onPause() { preview.cancelSelection(); if (coverageStatus!=null) coverageStatus.setText("页面离开，路线或模板可能变化；请重新核对名称。"); super.onPause(); }
-    @Override protected void onDestroy() { destroyed=true; worker.shutdownNow(); frame=null; template=null; colorReference=null; bank.clear(); preview.setImage(null,0,0); super.onDestroy(); }
+    @Override protected void onDestroy() { destroyed=true; worker.shutdownNow(); frame=null; template=null; colorReference=null; annularReference=null; bank.clear(); preview.setImage(null,0,0); super.onDestroy(); }
 }
