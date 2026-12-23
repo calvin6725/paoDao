@@ -27,7 +27,10 @@ public final class AnnularCandidateComparison {
         for (int i=0;i<note.length();i++) if (Character.isISOControl(note.charAt(i))) throw new IllegalArgumentException("人工备注不能包含控制字符");
         AnnularMapReference reference=AnnularMapReference.create(source,width,height);
         OfflineAuditSession.SampleKey key=OfflineAuditSession.fingerprint(source,width,height);
-        for (Candidate c:candidates) if (c.key.equals(key)) throw new IllegalArgumentException("疑似重复候选来源画面");
+        for (Candidate c:candidates) {
+            if (c.key.equals(key)) throw new IllegalArgumentException("疑似重复候选来源画面");
+            if (c.reference.hasSameCrop(reference)) throw new IllegalArgumentException("候选小地图局部完全相同，不能重复添加");
+        }
         candidates.add(new Candidate(note.trim(),reference,key));
     }
     /** A failure from any candidate rejects the entire batch, never returns a partial list. */

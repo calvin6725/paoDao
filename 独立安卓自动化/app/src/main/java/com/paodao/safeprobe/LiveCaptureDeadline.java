@@ -7,9 +7,11 @@ final class LiveCaptureDeadline {
     private final long start;
     private long lastComparison,lastNow;
     private Expiry expired=Expiry.NONE;
-    LiveCaptureDeadline(long now) {
-        if (now<0) throw new IllegalArgumentException("negative clock");
-        start=lastComparison=lastNow=now;
+    LiveCaptureDeadline(long now) { this(now,now); }
+    /** Session starts at service claim; idle tracking starts when setup is ready. */
+    LiveCaptureDeadline(long sessionStart,long readyAt) {
+        if (sessionStart<0 || readyAt<sessionStart) throw new IllegalArgumentException("invalid clock");
+        start=sessionStart; lastComparison=lastNow=readyAt;
     }
     /** Session deadline takes precedence; any expiry is terminal for this policy instance. */
     Expiry check(long now) {

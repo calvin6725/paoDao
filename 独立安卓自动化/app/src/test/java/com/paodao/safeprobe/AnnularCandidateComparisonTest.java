@@ -45,4 +45,14 @@ public class AnnularCandidateComparisonTest {
         List<AnnularCandidateComparison.Observation> results=bank.compare(frame(14),1280,579);
         assertEquals(4,results.size()); assertFalse(results.get(0).result.available); assertTrue(Double.isNaN(results.get(0).result.score));
     }
+    @Test public void identicalReferenceCropIsRejectedEvenWhenOtherPixelsDiffer() {
+        int[] a=frame(25),sameCrop=a.clone(); sameCrop[0]^=1;
+        AnnularCandidateComparison bank=new AnnularCandidateComparison(); bank.add(a,1280,579,"first");
+        try { bank.add(sameCrop,1280,579,"duplicate crop"); fail(); }
+        catch (IllegalArgumentException expected) { assertTrue(expected.getMessage().contains("局部完全相同")); }
+        assertEquals(1,bank.size()); assertEquals("first",bank.noteAt(0));
+        int[] changed=a.clone(); changed[(115-64)*1280+(166-64)]^=1;
+        bank.add(changed,1280,579,"different crop"); assertEquals(2,bank.size());
+    }
+
 }

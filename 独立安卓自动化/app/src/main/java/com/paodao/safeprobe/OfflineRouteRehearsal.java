@@ -53,13 +53,16 @@ public final class OfflineRouteRehearsal {
     /** Returns action text for display only; no gesture is issued. */
     public String begin(String simulatedBefore,SafetyDecision.Observation observation) {
         if (terminal()) return null;
-        if (steps.position()>=checkpoints.size() || activeId!=null) { stop(); return null; }
+        if (steps.position()>=checkpoints.size() || activeId!=null) {
+            if (!haltOnUnsafeDuringStep(observation)) haltInvalid("BEGIN_NOT_READY");
+            return null;
+        }
         String id="step-"+(steps.position()+1);
         session.step(event(OfflineRunSession.EventType.BEGIN_SEGMENT,null,id,null,null),observation);
         if (session.phase()!=OfflineRunSession.Phase.ROUTE || !session.segmentActive()) { syncStop(); return null; }
         int index=steps.position();
         String text=steps.begin(checkpoints.before(index),simulatedBefore,checkpoints.after(index));
-        if (text==null) { stop(); return null; }
+        if (text==null) { haltInvalid(steps.stopReason()==null ? "STEP_BEGIN_FAILED" : steps.stopReason()); return null; }
         activeId=id; return text;
     }
     /** Optional simulated loot point within an active step. Missing/uncertain inputs never authorize a real action. */
@@ -76,6 +79,7 @@ public final class OfflineRouteRehearsal {
         loot.event(input);
         if (loot.state()==OfflineLootRehearsal.State.STOPPED) { session.haltForRehearsal(loot.reason()); syncStop(); }
     }
+    private void haltInvalid(String why) { session.haltForRehearsal(why); syncStop(); }
     private boolean haltOnUnsafeDuringStep(SafetyDecision.Observation observation) {
         SafetyDecision.Result safety=SafetyDecision.choose(observation);
         if (safety.next==SafetyDecision.Next.CONTINUE_REVIEW) return false;
@@ -86,7 +90,10 @@ public final class OfflineRouteRehearsal {
     /** Even successful output is a fictional rehearsal, not a physical observation. */
     public boolean finish(String simulatedAfter,SafetyDecision.Observation observation) {
         if (terminal()) return false;
-        if (activeId==null) { stop(); return false; }
+        if (activeId==null) {
+            if (!haltOnUnsafeDuringStep(observation)) haltInvalid("NO_ACTIVE_STEP");
+            return false;
+        }
         if (haltOnUnsafeDuringStep(observation)) return false;
         if (stages!=null && currentStage()==RouteStagePlan.Stage.SEARCH && loot==null) {
             session.haltForRehearsal("LOOT_REQUIRED"); syncStop(); return false;
@@ -96,7 +103,7 @@ public final class OfflineRouteRehearsal {
         session.step(event(OfflineRunSession.EventType.SEGMENT_RESULT,null,activeId,matched,null),observation);
         activeId=null;
         if (session.phase()!=OfflineRunSession.Phase.ROUTE || session.segmentActive()) { syncStop(); return false; }
-        if (!steps.finish(simulatedAfter)) { stop(); return false; }
+        if (!steps.finish(simulatedAfter)) { haltInvalid(steps.stopReason()==null ? "STEP_FINISH_FAILED" : steps.stopReason()); return false; }
         loot=null; return true;
     }
     /** Synthetic exit events are separate from route actions and result verification. */
@@ -113,7 +120,10 @@ public final class OfflineRouteRehearsal {
     /** Route completion only transitions to simulated result verification, never claims extraction. */
     public void finishRoute(boolean exitSimulatedVerified,SafetyDecision.Observation observation) {
         if (terminal()) return;
-        if (activeId!=null || steps.position()!=checkpoints.size()) { stop(); return; }
+        if (activeId!=null || steps.position()!=checkpoints.size()) {
+            if (!haltOnUnsafeDuringStep(observation)) haltInvalid("ROUTE_NOT_READY");
+            return;
+        }
         if (stages!=null || exit!=null) {
             if (haltOnUnsafeDuringStep(observation)) return;
             if (exit==null || exit.state()!=OfflineExitRehearsal.State.DONE) {
@@ -126,8 +136,13 @@ public final class OfflineRouteRehearsal {
     }
     public void verifyResult(OfflineRunSession.Outcome outcome,boolean evidenceSimulatedVerified,SafetyDecision.Observation observation) {
         if (terminal()) return;
-        if (activeId!=null || steps.position()!=checkpoints.size()) { stop(); return; }
-        if ((stages!=null || exit!=null) && !routeCompletionAccepted) {
+        if (activeId!=null || steps.position()!=checkpoints.size()) {
+            if (!haltOnUnsafeDuringStep(observation)) haltInvalid("RESULT_NOT_READY");
+            return;
+        }
+        // Even free-mode rehearsals require the explicit route-finish event; a supplied
+        // settlement label must not bypass that event. This is synthetic sequencing only.
+        if (!routeCompletionAccepted) {
             SafetyDecision.Result safety=SafetyDecision.choose(observation);
             session.haltForRehearsal(safety.next==SafetyDecision.Next.SAFE_STOP ? safety.reason.name() : "EXIT_NOT_CONFIRMED");
             syncStop(); return;

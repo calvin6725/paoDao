@@ -68,16 +68,20 @@ public final class LiveCaptureActivity extends Activity {
         // A stale page must not stop a newer session sharing the same service class.
         // Invalidate this token first; the service independently checks the token before cleanup.
         if (started) {
-            started=false;
-            try {
+            boolean submitted=LiveCaptureStopDelivery.attempt(() -> {
                 Intent request=new Intent(this,LiveCaptureService.class).setAction(LiveCaptureService.STOP)
                         .putExtra(LiveCaptureService.SESSION,session);
                 startForegroundService(request);
-            } catch (RuntimeException ex) {
-                // The in-memory session is invalidated, but OS resource release is not confirmed here.
-                message="停止请求未能送达服务；请使用系统屏幕共享停止控件，并确认共享指示已消失。";
-                LiveCaptureSession.INSTANCE.annotateStopped(session,message,SystemClock.elapsedRealtime());
+            });
+            if (submitted) {
+                // Submission only: neither service receipt nor system resource release is confirmed.
+                started=false;
+                message="已提交停止请求，但服务接收和共享结束尚未确认；请检查系统屏幕共享指示。";
+            } else {
+                // Preserve started so a later tap or page close can retry; the token is already invalid.
+                message="停止请求未能提交；可再次点击停止，如仍失败请使用系统屏幕共享停止控件，并确认共享指示已消失。";
             }
+            LiveCaptureSession.INSTANCE.annotateStopped(session,message,SystemClock.elapsedRealtime());
         }
         if (status!=null) status.setText(message);
         LiveCaptureSession.Status s=LiveCaptureSession.INSTANCE.status(session);

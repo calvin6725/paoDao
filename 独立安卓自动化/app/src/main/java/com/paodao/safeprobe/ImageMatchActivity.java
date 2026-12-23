@@ -52,7 +52,7 @@ public final class ImageMatchActivity extends Activity {
     private SceneColorGridReference colorReference;
     private AnnularMapReference annularReference;
     private final AnnularCandidateComparison annularCandidates=new AnnularCandidateComparison();
-    private TextView status, selection, bankStatus, auditStatus,coverageStatus,auditBreakdown,landmarkGroupStatus,colorReferenceStatus,staticCandidateStatus,annularStatus,annularCandidatesStatus;
+    private TextView status, selection, bankStatus, auditStatus,coverageStatus,auditBreakdown,landmarkGroupStatus,colorReferenceStatus,staticCandidateStatus,annularStatus,annularCandidatesStatus,annularResult;
     private Spinner expectedScene,templateToRemove;
     private DiagnosticPreview preview;
     private RadioGroup selectionMode;
@@ -136,7 +136,7 @@ public final class ImageMatchActivity extends Activity {
         annularCompare=new Button(this); annularCompare.setText("对照当前画面的小地图环形区域"); root.addView(annularCompare);
         annularCompare.setOnClickListener(v -> compareAnnularReference());
         annularClear=new Button(this); annularClear.setText("清空小地图环形参考"); root.addView(annularClear);
-        annularClear.setOnClickListener(v -> { annularReference=null; renderAnnularReference(); status.setText("已清空小地图环形参考。"); });
+        annularClear.setOnClickListener(v -> { annularReference=null; renderAnnularReference(); clearAnnularResult(); status.setText("已清空小地图环形参考。"); });
         annularCandidatesStatus=new TextView(this); annularCandidatesStatus.setText("小地图多候选：0/4；仅1280×579，添加顺序不代表地点。"); root.addView(annularCandidatesStatus);
         annularCandidateNote=new EditText(this); annularCandidateNote.setSingleLine(true); annularCandidateNote.setHint("小地图候选人工备注（可留空，最多40字）");
         annularCandidateNote.setFilters(new InputFilter[]{new InputFilter.LengthFilter(40)}); root.addView(annularCandidateNote);
@@ -145,7 +145,8 @@ public final class ImageMatchActivity extends Activity {
         annularCandidateCompare=new Button(this); annularCandidateCompare.setText("对照全部小地图候选（仅静态图）"); root.addView(annularCandidateCompare);
         annularCandidateCompare.setOnClickListener(v -> compareAnnularCandidates());
         annularCandidateClear=new Button(this); annularCandidateClear.setText("清空小地图候选"); root.addView(annularCandidateClear);
-        annularCandidateClear.setOnClickListener(v -> { annularCandidates.clear(); renderAnnularCandidates(); status.setText("已清空小地图候选；不影响单参考和其他模板。"); });
+        annularCandidateClear.setOnClickListener(v -> { annularCandidates.clear(); renderAnnularCandidates(); clearAnnularResult(); status.setText("已清空小地图候选；不影响单参考和其他模板。"); });
+        annularResult=new TextView(this); annularResult.setText("小地图对照结果：尚未比较。"); root.addView(annularResult);
         staticCandidateStatus=new TextView(this); staticCandidateStatus.setText("多候选静态实验：0/4。先从当前画面加入至少两块区域，再添加候选；编号按添加顺序，需自行记录地点。"); root.addView(staticCandidateStatus);
         staticCandidateNote=new EditText(this); staticCandidateNote.setSingleLine(true);
         staticCandidateNote.setHint("候选人工备注（可留空，最多40字）"); staticCandidateNote.setFilters(new InputFilter[]{new InputFilter.LengthFilter(40)}); root.addView(staticCandidateNote);
@@ -222,7 +223,7 @@ public final class ImageMatchActivity extends Activity {
     private void acceptCapture(long id,boolean autoPreview) {
         CaptureInbox.Frame captured=CaptureInbox.INSTANCE.take(id,SystemClock.elapsedRealtime());
         if (captured==null) { status.setText("采集画面已过期、清除或不可用；未载入。"); return; }
-        busy(true); status.setText("正在准备单帧诊断画面……");
+        clearAnnularResult(); busy(true); status.setText("正在准备单帧诊断画面……");
         worker.execute(() -> {
             OfflineAuditSession.SampleKey key=OfflineAuditSession.fingerprint(captured.pixels,captured.width,captured.height);
             Image selected=new Image(captured.pixels,captured.width,captured.height,key,key);
@@ -263,7 +264,8 @@ public final class ImageMatchActivity extends Activity {
         if (result != RESULT_OK || data == null || data.getData() == null) return;
         if (request == EXPORT_TEMPLATE) { exportTo(data.getData()); return; }
         if (request != FRAME && request != TEMPLATE) return;
-        Uri uri=data.getData(); busy(true); status.setText("正在读取所选图片……");
+        Uri uri=data.getData(); if (request==FRAME) clearAnnularResult();
+        busy(true); status.setText("正在读取所选图片……");
         worker.execute(() -> {
             Image loaded=null; String failure=null;
             try { loaded=readImage(uri); } catch (IOException | RuntimeException e) { failure=ImageImport.message(e); }
@@ -464,13 +466,20 @@ public final class ImageMatchActivity extends Activity {
             runOnUiThread(() -> { if (!destroyed) { busy(false); status.setText(text); } });
         });
     }
+    /** Display only; invalidation prevents a prior result looking current after inputs change. */
+    private void clearAnnularResult() {
+        if (annularResult!=null) annularResult.setText("小地图对照结果：尚未比较或输入已变化，请重新对照。");
+    }
+    private void showAnnularResult(String text) {
+        annularResult.setText(text); status.setText(text);
+    }
     private void renderAnnularReference() {
         annularStatus.setText(annularReference==null ? "小地图环形实验：无参考；仅1280×579固定布局，结果不是地点判断。" :
                 "小地图环形实验：已保存129×129参考局部，中心(166,115)，内/外半径16/60，步长2，搜索±4；仅页面内存，不判断地点。");
     }
     private void setAnnularReference() {
         if (frame==null) { status.setText("请先选择参考画面。"); return; }
-        final Image source=frame; busy(true); status.setText("正在准备小地图环形参考……");
+        final Image source=frame; clearAnnularResult(); busy(true); status.setText("正在准备小地图环形参考……");
         worker.execute(() -> {
             AnnularMapReference result=null; String failure=null;
             try { result=AnnularMapReference.create(source.pixels,source.width,source.height); }
@@ -484,9 +493,9 @@ public final class ImageMatchActivity extends Activity {
         });
     }
     private void compareAnnularReference() {
-        if (frame==null || annularReference==null) { status.setText("请先设置环形参考，再选择另一张同尺寸画面。"); return; }
+        if (frame==null || annularReference==null) { showAnnularResult("请先设置环形参考，再选择另一张同尺寸画面。"); return; }
         final Image target=frame; final AnnularMapReference reference=annularReference;
-        busy(true); status.setText("正在对照小地图环形区域……");
+        busy(true); showAnnularResult("正在对照小地图环形区域……");
         worker.execute(() -> {
             String message;
             try {
@@ -497,7 +506,7 @@ public final class ImageMatchActivity extends Activity {
             } catch (IllegalArgumentException ex) { message="实验未完成："+ex.getMessage()+"。"; }
             catch (RuntimeException ex) { message="实验未完成：图片或计算异常。"; }
             final String text=message+" 仅静态探索；UI、缩放和位置可能变化，高分不判断地点，不参与实时识别或动作。";
-            runOnUiThread(() -> { if (!destroyed) { busy(false); status.setText(text); } });
+            runOnUiThread(() -> { if (!destroyed) { busy(false); showAnnularResult(text); } });
         });
     }
     private void renderAnnularCandidates() {
@@ -510,7 +519,7 @@ public final class ImageMatchActivity extends Activity {
     private void addAnnularCandidate() {
         if (frame==null) { status.setText("请先选择候选来源画面。"); return; }
         final Image source=frame; final String note=annularCandidateNote.getText().toString();
-        busy(true); status.setText("正在加入小地图候选……");
+        clearAnnularResult(); busy(true); status.setText("正在加入小地图候选……");
         worker.execute(() -> {
             String message; boolean added=false;
             try { annularCandidates.add(source.pixels,source.width,source.height,note); added=true; message="已加入候选；备注由人工填写，不证明地点。"; }
@@ -521,8 +530,8 @@ public final class ImageMatchActivity extends Activity {
         });
     }
     private void compareAnnularCandidates() {
-        if (frame==null || annularCandidates.size()<2) { status.setText("请先添加至少两个小地图候选，并选择同尺寸对照图。"); return; }
-        final Image target=frame; busy(true); status.setText("正在对照全部小地图候选……");
+        if (frame==null || annularCandidates.size()<2) { showAnnularResult("请先添加至少两个小地图候选，并选择同尺寸对照图。"); return; }
+        final Image target=frame; busy(true); showAnnularResult("正在对照全部小地图候选……");
         worker.execute(() -> {
             String message;
             try {
@@ -538,7 +547,7 @@ public final class ImageMatchActivity extends Activity {
             } catch (IllegalArgumentException ex) { message="实验未完成："+ex.getMessage()+"。"; }
             catch (RuntimeException ex) { message="实验未完成：图片或计算异常。"; }
             final String text=message+" 仅静态数据；不排序、不选择地点，不参与实时识别或动作。";
-            runOnUiThread(() -> { if (!destroyed) { busy(false); status.setText(text); } });
+            runOnUiThread(() -> { if (!destroyed) { busy(false); showAnnularResult(text); } });
         });
     }
     private void renderStaticCandidates() {

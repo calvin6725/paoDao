@@ -41,4 +41,25 @@ public class LiveCaptureDeadlineTest {
         assertEquals(LiveCaptureDeadline.Expiry.SESSION,d.check(1));
     }
 
+    @Test public void startupCountsTowardSessionButIdleStartsOnlyWhenReady() {
+        LiveCaptureDeadline d=new LiveCaptureDeadline(100,7100);
+        assertEquals(LiveCaptureDeadline.Expiry.NONE,d.check(7100));
+        assertEquals(LiveCaptureDeadline.Expiry.NONE,d.check(15099));
+        assertEquals(LiveCaptureDeadline.Expiry.NO_COMPARISON,d.check(15100));
+        d=new LiveCaptureDeadline(100,59100);
+        assertEquals(LiveCaptureDeadline.Expiry.NONE,d.check(60099));
+        assertEquals(LiveCaptureDeadline.Expiry.SESSION,d.completed(60100));
+    }
+    @Test public void startupAtOrAfterSessionDeadlineCannotProduceAResult() {
+        for (long ready:new long[]{60100,70000}) {
+            LiveCaptureDeadline d=new LiveCaptureDeadline(100,ready);
+            assertEquals(LiveCaptureDeadline.Expiry.SESSION,d.check(ready));
+            assertEquals(LiveCaptureDeadline.Expiry.SESSION,d.completed(ready+1));
+        }
+        try { new LiveCaptureDeadline(-1,0); fail(); } catch (IllegalArgumentException expected) { }
+        try { new LiveCaptureDeadline(100,99); fail(); } catch (IllegalArgumentException expected) { }
+        LiveCaptureDeadline d=new LiveCaptureDeadline(10,100);
+        assertEquals(LiveCaptureDeadline.Expiry.CLOCK_ERROR,d.check(99));
+    }
+
 }

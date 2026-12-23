@@ -437,7 +437,7 @@ test('strict simulated exit requires explicit sequence and separate result',()=>
  const ui=read('java/com/paodao/safeprobe/OfflineRunRehearsalActivity.java');
  assert.doesNotMatch(exit,/android\.|ProbeService|dispatchGesture|startActivity|OfflineSceneScanner/);
  assert.match(route,/exit\.state\(\)!=OfflineExitRehearsal\.State\.DONE/);
- assert.match(route,/\(stages!=null \|\| exit!=null\) && !routeCompletionAccepted/);
+ assert.match(route,/if \(!routeCompletionAccepted\)/);
  assert.match(ui,/没有实际撤离或读取游戏/);
 });
 test('route library is local manual snapshots, without device execution',()=>{
@@ -643,7 +643,7 @@ test('live capture is bounded, consent-gated and isolated from input dispatch',(
  const s=read('java/com/paodao/safeprobe/LiveCaptureService.java');
  const h=read('java/com/paodao/safeprobe/LiveCaptureSession.java');
  assert.match(a,/createScreenCaptureIntent/); assert.match(a,/result!=RESULT_OK/);
- assert.match(s,/postDelayed\(timeout,60000\)/); assert.match(s,/postDelayed\(noFrames,8000\)/);
+ assert.match(s,/postDelayed\(timeout,Math\.max\(0,LiveCaptureDeadline\.SESSION_MS-elapsed\)\)/); assert.match(s,/postDelayed\(noFrames,8000\)/);
  assert.match(s,/acquireLatestImage/); assert.match(s,/FrameRecognition/); assert.match(s,/projection\.stop\(\)/);
  for (const code of [a,s,h]) assert.doesNotMatch(code,/dispatchGesture|ProbeService|RunCoordinator|java\.net|openFileOutput/);
 });
@@ -1143,4 +1143,97 @@ test('offline annular batch stays bounded and records errors without choosing a 
  assert.match(code,/return failed \? 2 : 0/); assert.match(code,/\\t-\\terror\\t/);
  assert.doesNotMatch(code,/android\.|dispatchGesture|MediaProjection|ProbeService|java\.net/);
  for (const dependency of ['TemplateMatcher.java','SceneDecision.java','AnnularCandidateComparison.java']) assert.ok(script.includes(dependency));
+});
+test('annular candidate and target duplicate checks are conservative and isolated',()=>{
+ const fs=require('node:fs'),path=require('node:path');
+ const bank=read('java/com/paodao/safeprobe/AnnularCandidateComparison.java');
+ const ref=read('java/com/paodao/safeprobe/AnnularMapReference.java');
+ const batch=fs.readFileSync(path.resolve(__dirname,'../tools/OfflineAnnularBatch.java'),'utf8');
+ assert.match(bank,/c\.reference\.hasSameCrop\(reference\)/);
+ assert.match(ref,/Arrays\.equals\(crop,other\.crop\)/);
+ assert.match(batch,/!seenTargets\.add\(key\)/);
+ assert.match(batch,/不能证明其他样本独立/);
+ for (const f of ['FrameRecognition.java','LiveCaptureService.java','RunCoordinator.java']) assert.doesNotMatch(read('java/com/paodao/safeprobe/'+f),/seenTargets|hasSameCrop/);
+});
+test('live stop submission failure keeps retry possible without claiming OS release',()=>{
+ const activity=read('java/com/paodao/safeprobe/LiveCaptureActivity.java');
+ const relay=read('java/com/paodao/safeprobe/LiveCaptureStopDelivery.java');
+ const start=activity.indexOf('private void stop(String message)');
+ const end=activity.indexOf('@Override protected void onResume()',start);
+ const stop=activity.slice(start,end);
+ assert.match(stop,/LiveCaptureSession\.INSTANCE\.stop\(session,message/);
+ assert.ok(stop.indexOf('INSTANCE.stop(session,message')<stop.indexOf('LiveCaptureStopDelivery.attempt'));
+ assert.match(stop,/if \(submitted\)\s*\{[\s\S]*?started=false;/);
+ assert.match(stop,/else\s*\{[^}]*?可再次点击停止/);
+ assert.match(stop,/服务接收和共享结束尚未确认/);
+ assert.match(stop,/putExtra\(LiveCaptureService\.SESSION,session\)/);
+ assert.match(activity,/out\.putBoolean\("started",started\)/);
+ assert.match(relay,/catch \(RuntimeException ignored\) \{ return false; \}/);
+ assert.doesNotMatch(relay,/android\.|dispatchGesture|MediaProjection|java\.net/);
+});
+test('annular intake reads only explicit bounded files and remains offline',()=>{
+ const fs=require('node:fs'),path=require('node:path');
+ const code=fs.readFileSync(path.resolve(__dirname,'../tools/OfflineAnnularIntake.java'),'utf8');
+ assert.match(code,/MAX_FILES=20,MAX_FILE=8\*1024\*1024/);
+ assert.match(code,/MAX_TOTAL=64L\*1024\*1024/);
+ assert.match(code,/reader\.getWidth\(0\)!=1280 \|\| reader\.getHeight\(0\)!=579/);
+ assert.match(code,/LinkOption\.NOFOLLOW_LINKS/); assert.match(code,/不证明地点、对局、独立性、未见性或布局适用/);
+ assert.doesNotMatch(code,/newDirectoryStream|Files\.list\(|Files\.walk\(|android\.|dispatchGesture|MediaProjection|java\.net/);
+});
+test('annular still-image results appear near controls and invalidate on input changes',()=>{
+ const ui=read('java/com/paodao/safeprobe/ImageMatchActivity.java');
+ assert.ok(ui.indexOf('annularResult=new TextView(this)')>ui.indexOf('annularCandidateClear=new Button(this)'));
+ assert.ok(ui.indexOf('annularResult=new TextView(this)')<ui.indexOf('staticCandidateStatus=new TextView(this)'));
+ assert.match(ui,/private void clearAnnularResult\(\)[\s\S]*?输入已变化，请重新对照/);
+ assert.match(ui,/private void showAnnularResult\(String text\)[\s\S]*?annularResult\.setText\(text\); status\.setText\(text\)/);
+ assert.match(ui,/Uri uri=data\.getData\(\); if \(request==FRAME\) clearAnnularResult\(\)/);
+ assert.match(ui,/clearAnnularResult\(\); busy\(true\); status\.setText\("正在准备单帧诊断画面/);
+ assert.match(ui,/annularReference=null; renderAnnularReference\(\); clearAnnularResult\(\)/);
+ assert.match(ui,/annularCandidates\.clear\(\); renderAnnularCandidates\(\); clearAnnularResult\(\)/);
+ assert.match(ui,/clearAnnularResult\(\); busy\(true\); status\.setText\("正在准备小地图环形参考/);
+ assert.match(ui,/clearAnnularResult\(\); busy\(true\); status\.setText\("正在加入小地图候选/);
+ const single=ui.slice(ui.indexOf('private void compareAnnularReference()'),ui.indexOf('private void renderAnnularCandidates()'));
+ const multi=ui.slice(ui.indexOf('private void compareAnnularCandidates()'),ui.indexOf('private void renderStaticCandidates()'));
+ for (const block of [single,multi]) assert.match(block,/busy\(false\); showAnnularResult\(text\)/);
+});
+test('route video annotations require explicit preview and do not execute or read video',()=>{
+ const ui=read('java/com/paodao/safeprobe/RouteDraftActivity.java');
+ const notes=read('java/com/paodao/safeprobe/RouteVideoNotes.java');
+ assert.match(ui,/RouteVideoNotes\.prepare\(source\)/);
+ assert.match(ui,/!source\.equals\(videoNotes\.getText\(\)\.toString\(\)\) \|\| !original\.equals\(steps\.getText\(\)\.toString\(\)\)/);
+ assert.match(ui,/替换输入框[\s\S]*?steps\.setText\(draft\.steps\)/);
+ assert.match(ui,/录像未被读取，内容与时间均需人工核对/);
+ assert.match(notes,/MAX_INPUT=3000,MAX_EVENTS=12,MAX_NOTE=160/);
+ assert.match(notes,/time<=previous/); assert.match(notes,/不是动作或已验证路线/);
+ assert.doesNotMatch(notes,/android\.|java\.io|java\.net|dispatchGesture|MediaProjection|ProbeService/);
+});
+test('rehearsal requires explicit route finish before any simulated result',()=>{
+ const route=read('java/com/paodao/safeprobe/OfflineRouteRehearsal.java');
+ const verify=route.slice(route.indexOf('public void verifyResult('),route.indexOf('public void stop()'));
+ assert.match(verify,/if \(!routeCompletionAccepted\)/);
+ assert.doesNotMatch(verify,/stages!=null \|\| exit!=null/);
+ assert.ok(verify.indexOf('if (!routeCompletionAccepted)')<verify.indexOf('EventType.RESULT'));
+ assert.match(verify,/SafetyDecision\.choose\(observation\)/);
+ assert.match(verify,/safety\.next==SafetyDecision\.Next\.SAFE_STOP \? safety\.reason\.name\(\) : "EXIT_NOT_CONFIRMED"/);
+ assert.doesNotMatch(route,/android\.|dispatchGesture|MediaProjection|ProbeService|java\.net/);
+});
+test('offline rehearsal invalid events preserve safety priority and do not forge user stop',()=>{
+ const r=read('java/com/paodao/safeprobe/OfflineRouteRehearsal.java');
+ for (const why of ['BEGIN_NOT_READY','NO_ACTIVE_STEP','ROUTE_NOT_READY','RESULT_NOT_READY']) {
+  assert.match(r,new RegExp('if \\(!haltOnUnsafeDuringStep\\(observation\\)\\) haltInvalid\\("'+why+'"\\)'));
+ }
+ assert.match(r,/haltInvalid\(steps\.stopReason\(\)==null \? "STEP_BEGIN_FAILED" : steps\.stopReason\(\)\)/);
+ assert.match(r,/public void stop\(\) \{ session\.step\(event\(OfflineRunSession\.EventType\.STOP/);
+ assert.doesNotMatch(r,/android\.|dispatchGesture|MediaProjection|ProbeService|java\.net/);
+});
+test('capture startup time is included in the worker session deadline',()=>{
+ const service=read('java/com/paodao/safeprobe/LiveCaptureService.java');
+ const deadline=read('java/com/paodao/safeprobe/LiveCaptureDeadline.java');
+ assert.match(service,/started=true; sessionStartedAt=SystemClock\.elapsedRealtime\(\)/);
+ assert.match(service,/postDelayed\(timeout,Math\.max\(0,LiveCaptureDeadline\.SESSION_MS-elapsed\)\)/);
+ assert.ok(service.indexOf('postDelayed(timeout,Math.max')<service.indexOf('worker.post(() -> begin(data))'));
+ assert.match(service,/new LiveCaptureDeadline\(sessionStartedAt,waitingSince\)/);
+ assert.ok(service.indexOf('deadlines.check(waitingSince)')<service.indexOf('postDelayed(noFrames,8000)'));
+ assert.match(deadline,/start=sessionStart; lastComparison=lastNow=readyAt/);
+ assert.doesNotMatch(service,/dispatchGesture|ProbeService|RunCoordinator|java\.net|openFileOutput/);
 });
