@@ -50,9 +50,10 @@ public final class ImageMatchActivity extends Activity {
     private Image frame,template;
     private LandmarkPatch landmarkPatch;
     private SceneColorGridReference colorReference;
+    private SceneGradientGridReference gradientReference;
     private AnnularMapReference annularReference;
     private final AnnularCandidateComparison annularCandidates=new AnnularCandidateComparison();
-    private TextView status, selection, bankStatus, auditStatus,coverageStatus,auditBreakdown,landmarkGroupStatus,colorReferenceStatus,staticCandidateStatus,annularStatus,annularCandidatesStatus,annularResult;
+    private TextView status, selection, bankStatus, auditStatus,coverageStatus,auditBreakdown,landmarkGroupStatus,colorReferenceStatus,gradientReferenceStatus,gradientResult,staticCandidateStatus,annularStatus,annularCandidatesStatus,annularResult;
     private Spinner expectedScene,templateToRemove;
     private DiagnosticPreview preview;
     private RadioGroup selectionMode;
@@ -60,6 +61,7 @@ public final class ImageMatchActivity extends Activity {
     private CheckBox saveCandidateRegion;
     private Button landmarkCompare,captureImage,landmarkAdd,landmarkGroupCompare,landmarkCommonCompare,landmarkGroupRemove,landmarkGroupClear,colorReferenceSet,colorReferenceRoi,colorReferenceCompare,colorReferenceClear,annularSet,annularCompare,annularClear,annularCandidateAdd,annularCandidateCompare,annularCandidateClear,staticCandidateAdd,staticCandidateCompare,staticCandidateClear;
     private Button chooseFrame,chooseTemplate,live,run,crop,exportTemplate,clearRegion,addScene,clearScenes,scanScenes,clearAudit,checkCoverage,removeScene,captureFrame,previewCandidate;
+    private Button gradientReferenceSet,gradientReferenceRoi,gradientReferenceCompare,gradientReferenceClear;
     private EditText left, top, right, bottom, threshold, cropLeft, cropTop, cropRight, cropBottom, sceneName,staticCandidateNote,annularCandidateNote;
     private volatile boolean destroyed;
     @Override protected void onCreate(Bundle state) {
@@ -130,6 +132,17 @@ public final class ImageMatchActivity extends Activity {
         colorReferenceCompare.setOnClickListener(v -> compareColorReference());
         colorReferenceClear=new Button(this); colorReferenceClear.setText("清空颜色参考"); root.addView(colorReferenceClear);
         colorReferenceClear.setOnClickListener(v -> { colorReference=null; renderColorReference(); status.setText("已清空颜色参考；不影响其他模板或候选。"); });
+        gradientReferenceStatus=new TextView(this); gradientReferenceStatus.setText("梯度实验：尚无参考；仅保存四格梯度统计在本页内存，不保留截图。"); root.addView(gradientReferenceStatus);
+        gradientReferenceSet=new Button(this); gradientReferenceSet.setText("将当前画面设为梯度参考（中心区域，仅静态图）"); root.addView(gradientReferenceSet);
+        gradientReferenceSet.setOnClickListener(v -> setGradientReference(false));
+        gradientReferenceRoi=new Button(this); gradientReferenceRoi.setText("将搜索区域设为梯度参考（仅静态图）"); root.addView(gradientReferenceRoi);
+        gradientReferenceRoi.setOnClickListener(v -> setGradientReference(true));
+        TextView gradientHelp=new TextView(this); gradientHelp.setText("梯度网格：中心区域或上方搜索区域；区域宽高至少6像素、右侧和下侧不包含，步长固定为4。比较只显示四格方向统计，不设置阈值、不判断地点或纹理可靠。"); root.addView(gradientHelp);
+        gradientReferenceCompare=new Button(this); gradientReferenceCompare.setText("对照当前画面梯度网格（仅静态图）"); root.addView(gradientReferenceCompare);
+        gradientReferenceCompare.setOnClickListener(v -> compareGradientReference());
+        gradientReferenceClear=new Button(this); gradientReferenceClear.setText("清空梯度参考"); root.addView(gradientReferenceClear);
+        gradientReferenceClear.setOnClickListener(v -> { gradientReference=null; renderGradientReference(); clearGradientResult(); status.setText("已清空梯度参考；不影响颜色参考、模板或候选。"); });
+        gradientResult=new TextView(this); gradientResult.setText("梯度对照结果：尚未比较。"); root.addView(gradientResult);
         annularStatus=new TextView(this); annularStatus.setText("小地图环形实验：无参考；仅1280×579固定布局，结果不是地点判断。"); root.addView(annularStatus);
         annularSet=new Button(this); annularSet.setText("设置小地图环形参考（仅静态图）"); root.addView(annularSet);
         annularSet.setOnClickListener(v -> setAnnularReference());
@@ -223,7 +236,7 @@ public final class ImageMatchActivity extends Activity {
     private void acceptCapture(long id,boolean autoPreview) {
         CaptureInbox.Frame captured=CaptureInbox.INSTANCE.take(id,SystemClock.elapsedRealtime());
         if (captured==null) { status.setText("采集画面已过期、清除或不可用；未载入。"); return; }
-        clearAnnularResult(); busy(true); status.setText("正在准备单帧诊断画面……");
+        clearAnnularResult(); clearGradientResult(); busy(true); status.setText("正在准备单帧诊断画面……");
         worker.execute(() -> {
             OfflineAuditSession.SampleKey key=OfflineAuditSession.fingerprint(captured.pixels,captured.width,captured.height);
             Image selected=new Image(captured.pixels,captured.width,captured.height,key,key);
@@ -264,7 +277,7 @@ public final class ImageMatchActivity extends Activity {
         if (result != RESULT_OK || data == null || data.getData() == null) return;
         if (request == EXPORT_TEMPLATE) { exportTo(data.getData()); return; }
         if (request != FRAME && request != TEMPLATE) return;
-        Uri uri=data.getData(); if (request==FRAME) clearAnnularResult();
+        Uri uri=data.getData(); if (request==FRAME) { clearAnnularResult(); clearGradientResult(); }
         busy(true); status.setText("正在读取所选图片……");
         worker.execute(() -> {
             Image loaded=null; String failure=null;
@@ -464,6 +477,71 @@ public final class ImageMatchActivity extends Activity {
             catch (RuntimeException ex) { message="实验未完成：图片或计算异常。"; }
             final String text=message+" 仅静态探索；网格只保留粗略布局，区内仍忽略位置；受画面移动、光照、界面和遮挡影响，不判断地点，不参与实时识别或动作。";
             runOnUiThread(() -> { if (!destroyed) { busy(false); status.setText(text); } });
+        });
+    }
+    private void renderGradientReference() {
+        if (gradientReference==null) gradientReferenceStatus.setText("梯度实验：尚无参考；仅保存四格梯度统计在本页内存，不保留截图。");
+        else gradientReferenceStatus.setText("梯度参考："+gradientReference.width+" × "+gradientReference.height+"，区域 ("+gradientReference.left+", "+gradientReference.top+") 至 ("+
+                gradientReference.right+", "+gradientReference.bottom+")（右、下不包含），步长 "+gradientReference.step+"；四格从各自起点采样。仅内存。");
+    }
+    /** Display only; avoids showing an old result as if it matched a changed reference. */
+    private void clearGradientResult() {
+        gradientResult.setText("梯度对照结果：尚未比较或输入已变化，请重新对照。");
+    }
+    private void showGradientResult(String text) {
+        gradientResult.setText(text); status.setText(text);
+    }
+    private void setGradientReference(boolean useSearchRegion) {
+        if (frame==null) { status.setText("请先选择参考画面。"); return; }
+        final Image source=frame; DiagnosticMatchConfig selected=null;
+        if (useSearchRegion) {
+            try {
+                String l=left.getText().toString(),t=top.getText().toString(),r=right.getText().toString(),b=bottom.getText().toString();
+                if (l.isEmpty() || t.isEmpty() || r.isEmpty() || b.isEmpty()) throw new IllegalArgumentException("请先填写搜索区域的四个边界");
+                selected=DiagnosticMatchConfig.parse(l,t,r,b,"100",source.width,source.height,1,1);
+                if (selected.right-selected.left<6 || selected.bottom-selected.top<6) throw new IllegalArgumentException("梯度区域宽、高均至少需要6像素");
+            } catch (IllegalArgumentException ex) { status.setText("未设置梯度参考："+ex.getMessage()+"；保留原参考。"); return; }
+        }
+        final DiagnosticMatchConfig bounds=selected;
+        clearGradientResult(); busy(true); status.setText("正在统计参考画面梯度……");
+        worker.execute(() -> {
+            SceneGradientGridReference result=null; String failure=null;
+            try { result=bounds==null ? SceneGradientGridReference.center(source.pixels,source.width,source.height) :
+                    SceneGradientGridReference.create(source.pixels,source.width,source.height,bounds.left,bounds.top,bounds.right,bounds.bottom,4); }
+            catch (IllegalArgumentException ex) { failure=ex.getMessage(); }
+            catch (RuntimeException ex) { failure="图片或计算异常"; }
+            final SceneGradientGridReference value=result; final String error=failure;
+            runOnUiThread(() -> { if (!destroyed) {
+                if (value!=null) gradientReference=value; renderGradientReference(); busy(false);
+                if (value!=null) { clearGradientResult(); status.setText("已保存四格梯度统计；请选择另一张同尺寸画面。此参考不识别地点。"); }
+                else status.setText("未设置梯度参考："+error+"；保留原参考。");
+            } });
+        });
+    }
+    private void compareGradientReference() {
+        if (frame==null || gradientReference==null) { showGradientResult("请先设置梯度参考，再选择另一张同尺寸画面。"); return; }
+        final Image target=frame; final SceneGradientGridReference reference=gradientReference;
+        busy(true); showGradientResult("正在对照梯度网格……");
+        worker.execute(() -> {
+            String message;
+            try {
+                SceneGradientGridReference.Comparison result=reference.compare(target.pixels,target.width,target.height);
+                String[] names={"左上","右上","左下","右下"}; StringBuilder text=new StringBuilder();
+                for (int i=0;i<4;i++) {
+                    SceneGradientGrid.Cell cell=result.cell(i);
+                    if (i>0) text.append('\n');
+                    text.append(names[i]).append('：');
+                    if (cell.available) text.append(String.format(java.util.Locale.ROOT,"方向交集 %.4f",cell.intersection));
+                    else text.append("无可用分数（至少一方无梯度）");
+                    text.append(String.format(java.util.Locale.ROOT,"；非零梯度点（来源/对照） %d/%d、%d/%d；平均幅度 %.4f/%.4f。",
+                            cell.firstNonzero,cell.firstSamples,cell.secondNonzero,cell.secondSamples,cell.firstMeanMagnitude,cell.secondMeanMagnitude));
+                }
+                message=text.toString();
+            }
+            catch (IllegalArgumentException ex) { message="实验未完成："+ex.getMessage()+"。"; }
+            catch (RuntimeException ex) { message="实验未完成：图片或计算异常。"; }
+            final String text=message+"\n仅静态探索；无梯度不可视为零分，非零或幅度不证明纹理可靠，高分不判断地点，不参与实时识别或动作。";
+            runOnUiThread(() -> { if (!destroyed) { busy(false); showGradientResult(text); } });
         });
     }
     /** Display only; invalidation prevents a prior result looking current after inputs change. */
@@ -812,7 +890,7 @@ public final class ImageMatchActivity extends Activity {
         if (value) preview.cancelSelection();
         preview.setEnabled(!value); selectTemplate.setEnabled(!value); selectSearch.setEnabled(!value);
         chooseFrame.setEnabled(!value); chooseTemplate.setEnabled(!value); live.setEnabled(!value); captureFrame.setEnabled(!value); captureImage.setEnabled(!value); previewCandidate.setEnabled(!value); crop.setEnabled(!value);
-        exportTemplate.setEnabled(!value); clearRegion.setEnabled(!value); run.setEnabled(!value); landmarkCompare.setEnabled(!value); landmarkAdd.setEnabled(!value); landmarkGroupCompare.setEnabled(!value); landmarkCommonCompare.setEnabled(!value); landmarkGroupRemove.setEnabled(!value); landmarkGroupClear.setEnabled(!value); colorReferenceSet.setEnabled(!value); colorReferenceRoi.setEnabled(!value); colorReferenceCompare.setEnabled(!value); colorReferenceClear.setEnabled(!value); annularSet.setEnabled(!value); annularCompare.setEnabled(!value); annularClear.setEnabled(!value); annularCandidateAdd.setEnabled(!value); annularCandidateCompare.setEnabled(!value); annularCandidateClear.setEnabled(!value); staticCandidateAdd.setEnabled(!value); staticCandidateCompare.setEnabled(!value); staticCandidateClear.setEnabled(!value);
+        exportTemplate.setEnabled(!value); clearRegion.setEnabled(!value); run.setEnabled(!value); landmarkCompare.setEnabled(!value); landmarkAdd.setEnabled(!value); landmarkGroupCompare.setEnabled(!value); landmarkCommonCompare.setEnabled(!value); landmarkGroupRemove.setEnabled(!value); landmarkGroupClear.setEnabled(!value); colorReferenceSet.setEnabled(!value); colorReferenceRoi.setEnabled(!value); colorReferenceCompare.setEnabled(!value); colorReferenceClear.setEnabled(!value); gradientReferenceSet.setEnabled(!value); gradientReferenceRoi.setEnabled(!value); gradientReferenceCompare.setEnabled(!value); gradientReferenceClear.setEnabled(!value); annularSet.setEnabled(!value); annularCompare.setEnabled(!value); annularClear.setEnabled(!value); annularCandidateAdd.setEnabled(!value); annularCandidateCompare.setEnabled(!value); annularCandidateClear.setEnabled(!value); staticCandidateAdd.setEnabled(!value); staticCandidateCompare.setEnabled(!value); staticCandidateClear.setEnabled(!value);
         addScene.setEnabled(!value); saveCandidateRegion.setEnabled(!value); removeScene.setEnabled(!value); templateToRemove.setEnabled(!value); clearScenes.setEnabled(!value); scanScenes.setEnabled(!value); clearAudit.setEnabled(!value); checkCoverage.setEnabled(!value); expectedScene.setEnabled(!value);
         for (EditText input : new EditText[]{left,top,right,bottom,threshold,cropLeft,cropTop,cropRight,cropBottom,sceneName,staticCandidateNote,annularCandidateNote}) input.setEnabled(!value);
     }
@@ -821,5 +899,5 @@ public final class ImageMatchActivity extends Activity {
     }
     private String size(Image image) { return image == null ? "未选择" : image.width+" × "+image.height; }
     @Override protected void onPause() { preview.cancelSelection(); if (coverageStatus!=null) coverageStatus.setText("页面离开，路线或模板可能变化；请重新核对名称。"); super.onPause(); }
-    @Override protected void onDestroy() { destroyed=true; worker.shutdownNow(); frame=null; template=null; colorReference=null; annularReference=null; bank.clear(); preview.setImage(null,0,0); super.onDestroy(); }
+    @Override protected void onDestroy() { destroyed=true; worker.shutdownNow(); frame=null; template=null; colorReference=null; gradientReference=null; annularReference=null; bank.clear(); preview.setImage(null,0,0); super.onDestroy(); }
 }

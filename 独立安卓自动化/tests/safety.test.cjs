@@ -1058,6 +1058,31 @@ test('offline gradient grid is bounded numeric exploration and does not control 
  assert.match(probe,/无梯度不可视为零分/); assert.match(probe,/不判断地点、准确率或授权动作/);
  for(const code of [core,probe]) assert.doesNotMatch(code,/android\.|dispatchGesture|ProbeService|RunCoordinator|MediaProjection|java\.net/);
 });
+test('manual Android gradient reference stays static, unreferenced by capture or actions and rejects repeated sources',()=>{
+ const ui=read('java/com/paodao/safeprobe/ImageMatchActivity.java');
+ const reference=read('java/com/paodao/safeprobe/SceneGradientGridReference.java');
+ assert.match(reference,/SceneGradientGrid\.intersections\(grid,observed\)/);
+ assert.match(reference,/source\.equals\(key\)/);
+ assert.match(reference,/this\.width=width/);
+ assert.doesNotMatch(reference,/int\[\]\s+pixels|private final int\[]|android\.|dispatchGesture|MediaProjection|java\.net/);
+ assert.match(ui,/SceneGradientGridReference\.center\(source\.pixels,source\.width,source\.height\)/);
+ assert.match(ui,/SceneGradientGridReference\.create\(source\.pixels,source\.width,source\.height,bounds\.left/);
+ assert.match(ui,/reference\.compare\(target\.pixels,target\.width,target\.height\)/);
+ for (const button of ['gradientReferenceSet','gradientReferenceRoi','gradientReferenceCompare','gradientReferenceClear']) assert.match(ui,new RegExp(button+'\\.setEnabled\\(!value\\)'));
+ assert.match(ui,/无可用分数（至少一方无梯度）/);
+ assert.match(ui,/不设置阈值、不判断地点或纹理可靠/);
+ assert.match(ui,/高分不判断地点，不参与实时识别或动作/);
+ assert.ok(ui.indexOf('gradientResult=new TextView(this)')>ui.indexOf('gradientReferenceClear=new Button(this)'));
+ assert.ok(ui.indexOf('gradientResult=new TextView(this)')<ui.indexOf('annularStatus=new TextView(this)'));
+ assert.match(ui,/private void clearGradientResult\(\)[\s\S]*?输入已变化，请重新对照/);
+ assert.match(ui,/private void showGradientResult\(String text\)[\s\S]*?gradientResult\.setText\(text\); status\.setText\(text\)/);
+ assert.match(ui,/gradientReference=null; renderGradientReference\(\); clearGradientResult\(\)/);
+ assert.match(ui,/clearGradientResult\(\); busy\(true\); status\.setText\("正在统计参考画面梯度/);
+ assert.match(ui,/clearAnnularResult\(\); clearGradientResult\(\); busy\(true\); status\.setText\("正在准备单帧诊断画面/);
+ assert.match(ui,/if \(request==FRAME\) \{ clearAnnularResult\(\); clearGradientResult\(\); \}/);
+ assert.match(ui,/colorReference=null; gradientReference=null; annularReference=null/);
+ for (const file of ['FrameRecognition.java','LiveCaptureService.java','LiveCaptureSession.java','RunCoordinator.java']) assert.doesNotMatch(read('java/com/paodao/safeprobe/'+file),/SceneGradientGridReference/);
+});
 test('offline wide-grid batch stays bounded and does not select scenes',()=>{
  const fs=require('node:fs'),path=require('node:path');
  const core=fs.readFileSync(path.resolve(__dirname,'../tools/OfflineWideGridBatch.java'),'utf8');
@@ -1186,8 +1211,8 @@ test('annular still-image results appear near controls and invalidate on input c
  assert.ok(ui.indexOf('annularResult=new TextView(this)')<ui.indexOf('staticCandidateStatus=new TextView(this)'));
  assert.match(ui,/private void clearAnnularResult\(\)[\s\S]*?输入已变化，请重新对照/);
  assert.match(ui,/private void showAnnularResult\(String text\)[\s\S]*?annularResult\.setText\(text\); status\.setText\(text\)/);
- assert.match(ui,/Uri uri=data\.getData\(\); if \(request==FRAME\) clearAnnularResult\(\)/);
- assert.match(ui,/clearAnnularResult\(\); busy\(true\); status\.setText\("正在准备单帧诊断画面/);
+ assert.match(ui,/Uri uri=data\.getData\(\); if \(request==FRAME\) \{ clearAnnularResult\(\); clearGradientResult\(\); \}/);
+ assert.match(ui,/clearAnnularResult\(\); clearGradientResult\(\); busy\(true\); status\.setText\("正在准备单帧诊断画面/);
  assert.match(ui,/annularReference=null; renderAnnularReference\(\); clearAnnularResult\(\)/);
  assert.match(ui,/annularCandidates\.clear\(\); renderAnnularCandidates\(\); clearAnnularResult\(\)/);
  assert.match(ui,/clearAnnularResult\(\); busy\(true\); status\.setText\("正在准备小地图环形参考/);
