@@ -81,10 +81,12 @@ public final class ProbeService extends AccessibilityService {
                     handler.removeCallbacks(watchdog);
                     boolean wasLocked=service.gate.locked();
                     boolean acceptedByGate=service.gate.finish(token,SystemClock.uptimeMillis());
+                    boolean lateAfterLock=!acceptedByGate && service.gate.finishAfterLock(token,SystemClock.uptimeMillis());
                     MainActivity a=page.get();
                     if (!acceptedByGate && !wasLocked && service.gate.locked() && a!=null) a.probeTimeout();
                     if (acceptedByGate && !completed) service.gate.lock();
-                    if (a!=null) a.probeCallback(completed,acceptedByGate);
+                    if (a!=null && (acceptedByGate || lateAfterLock)) a.probeCallback(completed,true);
+                    else if (a!=null) a.probeCallback(completed,false);
                 }
                 @Override public void onCompleted(GestureDescription g) { result(true); }
                 @Override public void onCancelled(GestureDescription g) { result(false); }

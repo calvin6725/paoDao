@@ -38,4 +38,12 @@ public class DispatchGateTest {
         DispatchGate gate=new DispatchGate(); assertNull(gate.begin(Long.MAX_VALUE,3000)); assertTrue(gate.locked());
         gate=new DispatchGate(); assertNull(gate.begin(0,0)); assertTrue(gate.locked());
     }
+    @Test public void lockedActiveTokenCanReportFinalCallbackWithoutReopeningDispatch() {
+        DispatchGate gate=new DispatchGate(); Object token=gate.begin(10,3000); gate.lock();
+        assertTrue(gate.locked()); assertNull(gate.begin(12,3000));
+        assertTrue(gate.finishAfterLock(token,100)); assertTrue(gate.locked());
+        assertNull(gate.begin(101,3000)); assertFalse(gate.finishAfterLock(token,102));
+        DispatchGate expired=new DispatchGate(); Object stale=expired.begin(10,3000); expired.lock();
+        assertFalse(expired.finishAfterLock(stale,3010)); assertTrue(expired.locked());
+    }
 }

@@ -17,12 +17,21 @@ public final class DispatchGate {
         if (now<start || now>=deadline) { lock(); return false; }
         lastTime=now; active=null; return true;
     }
+    /** A lock blocks new dispatch, but the already-active token may still report its final
+     * completion/cancellation. This closes observation only and never clears the lock. */
+    public boolean finishAfterLock(Object token,long now) {
+        if (!locked || token==null || active!=token) return false;
+        if (now<start || now>=deadline) return false;
+        lastTime=now; active=null; return true;
+    }
     /** Timer can only lock the same still-active token; an early timeout also fails closed. */
     public boolean timeout(Object token) {
         if (locked || token==null || active!=token) return false;
         lock(); return true;
     }
-    public void lock() { locked=true; active=null; }
+    /** Block new dispatch while retaining the current token so its final callback can still be
+     * observed; start() rejects while locked and timeout() still expires the token. */
+    public void lock() { locked=true; }
     public boolean busy() { return active!=null; }
     public boolean locked() { return locked; }
 }
