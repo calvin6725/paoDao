@@ -44,7 +44,7 @@ public final class ProbeService extends AccessibilityService {
         return dispatchOwnTarget(activity, x1, y1, x2, y2, 500, true,CALLBACK_TIMEOUT_MS);
     }
     static boolean holdOwnTarget(MainActivity activity, int x, int y) {
-        return dispatchOwnTarget(activity, x, y, x, y, 3000, true,HOLD_CALLBACK_TIMEOUT_MS);
+        return dispatchOwnTarget(activity, x, y, x, y, 1500, true,HOLD_CALLBACK_TIMEOUT_MS);
     }
     private static boolean dispatchOwnTarget(MainActivity activity, int x1, int y1, int x2, int y2, int duration, boolean swipe,long callbackTimeoutMs) {
         ProbeService service = instance;

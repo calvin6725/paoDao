@@ -93,7 +93,7 @@ public final class MainActivity extends Activity {
         root.addView(once);
         Button swipe = new Button(this); swipe.setText("在上方测试区滑动一次（500毫秒）");
         root.addView(swipe);
-        Button hold = new Button(this); hold.setText("在上方测试区原地按住一次（3000毫秒）");
+        Button hold = new Button(this); hold.setText("在上方测试区原地按住一次（1500毫秒，中途自动锁定）");
         root.addView(hold);
         EditText stepNumber = new EditText(this); stepNumber.setSingleLine(true);
         stepNumber.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
@@ -225,7 +225,10 @@ public final class MainActivity extends Activity {
             long now=android.os.SystemClock.uptimeMillis();
             boolean accepted = ProbeService.holdOwnTarget(this, p[0]+target.getWidth()/2, p[1]+target.getHeight()/2);
             markTrace(accepted ? TouchTrace.Kind.DISPATCH_ACCEPTED : TouchTrace.Kind.DISPATCH_REJECTED);
-            if (accepted) { pendingObservation = before; pendingRelease=TouchReleaseCheck.begin(before,now,4500); armReleaseDeadline(4500); }
+            if (accepted) {
+                pendingObservation = before; pendingRelease=TouchReleaseCheck.begin(before,now,3000); armReleaseDeadline(3000);
+                armLockDuringHold();
+            }
             if (!accepted) report("未发出按住：测试区不可见、服务不可用或已锁定。");
         });
         draftStep.setOnClickListener(v -> {
@@ -388,7 +391,7 @@ public final class MainActivity extends Activity {
     }
     private void reportRelease(TouchReleaseCheck.Result result,boolean callbackSeen) {
         if (releaseDeadline!=null) { releaseHandler.removeCallbacks(releaseDeadline); releaseDeadline=null; }
-        markTrace(TouchTrace.Kind.TIMEOUT_LOCKED);
+        markTrace(result==TouchReleaseCheck.Result.COMPLETE_OBSERVED ? TouchTrace.Kind.EVIDENCE_COMPLETE : TouchTrace.Kind.TIMEOUT_LOCKED);
         pendingRelease=null; pendingObservation=null;
         String prefix=callbackSeen ? "系统回调已到达；" : "期限内未完成判定；";
         switch (result) {
@@ -425,6 +428,14 @@ public final class MainActivity extends Activity {
             ProbeService.lockFurtherDispatch(); releaseDeadline=null;
             report("无法安排释放证据截止检查，已锁定后续派发；不能判断系统释放。");
         }
+    }
+    private void armLockDuringHold() {
+        releaseHandler.postDelayed(() -> {
+            if (pendingRelease==null) return;
+            boolean locked=ProbeService.lockFurtherDispatch();
+            markTrace(locked ? TouchTrace.Kind.LOCK_APPLIED_TO_INSTANCE : TouchTrace.Kind.LOCK_NO_INSTANCE);
+            report(locked ? "已在按住期间自动锁定后续派发；不取消当前手势，继续观察最终页面事件。" : "按住期间未能锁定服务实例。");
+        },800);
     }
     void report(String message) { if (visible) status.setText(message); }
 }

@@ -385,12 +385,13 @@ test('bounded hold and release evidence remain app-only, deadline-gated and fail
  const r=read('java/com/paodao/safeprobe/TouchReleaseCheck.java');
  const c=read('java/com/paodao/safeprobe/TouchTrace.java');
  assert.match(s,/HOLD_CALLBACK_TIMEOUT_MS=4500/);
- assert.match(s,/dispatchOwnTarget\(activity, x, y, x, y, 3000, true,HOLD_CALLBACK_TIMEOUT_MS\)/);
+ assert.match(s,/dispatchOwnTarget\(activity, x, y, x, y, 1500, true,HOLD_CALLBACK_TIMEOUT_MS\)/);
  assert.match(s,/activity\.isProbeVisible\(\)/);
  assert.match(s,/visible\.width\(\) != width \|\| visible\.height\(\) != height/);
- assert.match(a,/在上方测试区原地按住一次（3000毫秒）/);
- assert.match(a,/TouchReleaseCheck\.begin\(before,now,4500\)/);
- assert.match(a,/armReleaseDeadline\(4500\)/);
+ assert.match(a,/在上方测试区原地按住一次（1500毫秒，中途自动锁定）/);
+ assert.match(a,/TouchReleaseCheck\.begin\(before,now,3000\)/);
+ assert.match(a,/armReleaseDeadline\(3000\)/);
+ assert.match(a,/armLockDuringHold\(\)/); assert.match(a,/TouchTrace\.Kind\.EVIDENCE_COMPLETE/);
  assert.match(a,/reportRelease\(result,false\)/);
  assert.match(a,/result!=TouchReleaseCheck\.Result\.COMPLETE_OBSERVED\) ProbeService\.lockFurtherDispatch/);
  assert.match(a,/CANCEL不是UP/);
