@@ -15,6 +15,7 @@ public final class ProbeService extends AccessibilityService {
     private static ProbeService instance;
     private final DispatchGate gate = new DispatchGate();
     private static final long CALLBACK_TIMEOUT_MS=3000;
+    private static final long HOLD_CALLBACK_TIMEOUT_MS=4500;
 
     @Override protected void onServiceConnected() { instance = this; }
     @Override public void onAccessibilityEvent(AccessibilityEvent event) { }
@@ -37,12 +38,15 @@ public final class ProbeService extends AccessibilityService {
     }
 
     static boolean tapOwnTarget(MainActivity activity, int x, int y) {
-        return dispatchOwnTarget(activity, x, y, x, y, 100, false);
+        return dispatchOwnTarget(activity, x, y, x, y, 100, false,CALLBACK_TIMEOUT_MS);
     }
     static boolean swipeOwnTarget(MainActivity activity, int x1, int y1, int x2, int y2) {
-        return dispatchOwnTarget(activity, x1, y1, x2, y2, 500, true);
+        return dispatchOwnTarget(activity, x1, y1, x2, y2, 500, true,CALLBACK_TIMEOUT_MS);
     }
-    private static boolean dispatchOwnTarget(MainActivity activity, int x1, int y1, int x2, int y2, int duration, boolean swipe) {
+    static boolean holdOwnTarget(MainActivity activity, int x, int y) {
+        return dispatchOwnTarget(activity, x, y, x, y, 3000, true,HOLD_CALLBACK_TIMEOUT_MS);
+    }
+    private static boolean dispatchOwnTarget(MainActivity activity, int x1, int y1, int x2, int y2, int duration, boolean swipe,long callbackTimeoutMs) {
         ProbeService service = instance;
         if (service == null || service.gate.busy() || service.gate.locked() || !activity.isProbeVisible()) return false;
         int[] pos = new int[2]; activity.target.getLocationOnScreen(pos);
@@ -58,7 +62,7 @@ public final class ProbeService extends AccessibilityService {
         Path path = new Path(); path.moveTo(x1, y1); if (swipe) path.lineTo(x2, y2);
         GestureDescription gesture = new GestureDescription.Builder()
                 .addStroke(new GestureDescription.StrokeDescription(path, 0, duration)).build();
-        final Object token=service.gate.begin(SystemClock.uptimeMillis(),CALLBACK_TIMEOUT_MS);
+        final Object token=service.gate.begin(SystemClock.uptimeMillis(),callbackTimeoutMs);
         if (token==null) return false;
         final Handler handler=new Handler(Looper.getMainLooper());
         final WeakReference<MainActivity> page=new WeakReference<>(activity);
@@ -69,7 +73,7 @@ public final class ProbeService extends AccessibilityService {
         };
         // If the watchdog cannot be scheduled, lock before submitting any gesture.
         try {
-            if (!handler.postDelayed(watchdog,CALLBACK_TIMEOUT_MS)) { service.gate.lock(); return false; }
+            if (!handler.postDelayed(watchdog,callbackTimeoutMs)) { service.gate.lock(); return false; }
         } catch (RuntimeException error) { service.gate.lock(); return false; }
         try {
             boolean accepted=service.dispatchGesture(gesture,new GestureResultCallback() {

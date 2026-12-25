@@ -32,6 +32,9 @@ public final class MainActivity extends Activity {
     private boolean visible;
     private final TouchLedger ledger = new TouchLedger();
     private TouchObservation pendingObservation;
+    private TouchReleaseCheck pendingRelease;
+    private final android.os.Handler releaseHandler=new android.os.Handler(android.os.Looper.getMainLooper());
+    private Runnable releaseDeadline;
     private GestureRecorder recorder;
     private boolean recording;
     private TextView recordStatus;
@@ -83,7 +86,6 @@ public final class MainActivity extends Activity {
             markTrace(TouchTrace.Kind.LOCK_REQUESTED);
             boolean wasConnected = ProbeService.lockFurtherDispatch();
             markTrace(wasConnected ? TouchTrace.Kind.LOCK_APPLIED_TO_INSTANCE : TouchTrace.Kind.LOCK_NO_INSTANCE);
-            pendingObservation = null;
             report(wasConnected ? "已锁定后续派发；当前手势可能仍在进行，不能证明松手。"
                     : "服务未连接，没有动作可锁定。此按钮不是实机急停。");
         });
@@ -91,6 +93,8 @@ public final class MainActivity extends Activity {
         root.addView(once);
         Button swipe = new Button(this); swipe.setText("在上方测试区滑动一次（500毫秒）");
         root.addView(swipe);
+        Button hold = new Button(this); hold.setText("在上方测试区原地按住一次（3000毫秒）");
+        root.addView(hold);
         EditText stepNumber = new EditText(this); stepNumber.setSingleLine(true);
         stepNumber.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
         stepNumber.setHint("草稿步骤序号（从1开始）"); root.addView(stepNumber);
@@ -179,6 +183,7 @@ public final class MainActivity extends Activity {
                 renderTrace();
             }
             renderTouchEvents();
+            observePendingRelease();
             return true;
         });
         once.setOnClickListener(v -> {
@@ -191,9 +196,10 @@ public final class MainActivity extends Activity {
             }
             int[] p = new int[2]; target.getLocationOnScreen(p);
             TouchObservation before = TouchObservation.capture(ledger);
+            long now=android.os.SystemClock.uptimeMillis();
             boolean accepted = ProbeService.tapOwnTarget(this, p[0] + target.getWidth()/2, p[1] + target.getHeight()/2);
             markTrace(accepted ? TouchTrace.Kind.DISPATCH_ACCEPTED : TouchTrace.Kind.DISPATCH_REJECTED);
-            if (accepted) pendingObservation = before;
+            if (accepted) { pendingObservation = before; pendingRelease=TouchReleaseCheck.begin(before,now,1500); armReleaseDeadline(1500); }
             if (!accepted) report("未发出点击：页面不可见、手势进行中或服务不可用。");
         });
         swipe.setOnClickListener(v -> {
@@ -203,11 +209,24 @@ public final class MainActivity extends Activity {
             int[] p = new int[2]; target.getLocationOnScreen(p);
             int y = p[1] + target.getHeight() / 2;
             TouchObservation before = TouchObservation.capture(ledger);
+            long now=android.os.SystemClock.uptimeMillis();
             boolean accepted = ProbeService.swipeOwnTarget(this, p[0] + target.getWidth() / 4, y,
                     p[0] + target.getWidth() * 3 / 4, y);
             markTrace(accepted ? TouchTrace.Kind.DISPATCH_ACCEPTED : TouchTrace.Kind.DISPATCH_REJECTED);
-            if (accepted) pendingObservation = before;
+            if (accepted) { pendingObservation = before; pendingRelease=TouchReleaseCheck.begin(before,now,2000); armReleaseDeadline(2000); }
             if (!accepted) report("未发出滑动：测试区不可见、服务不可用或已锁定。");
+        });
+        hold.setOnClickListener(v -> {
+            if (recording) { report("请先结束录制，再测试手势。"); return; }
+            markTrace(TouchTrace.Kind.REQUEST_HOLD);
+            markGateSnapshot();
+            int[] p = new int[2]; target.getLocationOnScreen(p);
+            TouchObservation before = TouchObservation.capture(ledger);
+            long now=android.os.SystemClock.uptimeMillis();
+            boolean accepted = ProbeService.holdOwnTarget(this, p[0]+target.getWidth()/2, p[1]+target.getHeight()/2);
+            markTrace(accepted ? TouchTrace.Kind.DISPATCH_ACCEPTED : TouchTrace.Kind.DISPATCH_REJECTED);
+            if (accepted) { pendingObservation = before; pendingRelease=TouchReleaseCheck.begin(before,now,4500); armReleaseDeadline(4500); }
+            if (!accepted) report("未发出按住：测试区不可见、服务不可用或已锁定。");
         });
         draftStep.setOnClickListener(v -> {
             if (recording) { report("请先结束录制，再测试手势。"); return; }
@@ -221,10 +240,16 @@ public final class MainActivity extends Activity {
                 TouchObservation before = TouchObservation.capture(ledger);
                 markTrace(TouchTrace.Kind.REQUEST_DRAFT);
                 markGateSnapshot();
+                long now=android.os.SystemClock.uptimeMillis();
                 boolean accepted = g.swipe ? ProbeService.swipeOwnTarget(this, g.x1, g.y1, g.x2, g.y2)
                         : ProbeService.tapOwnTarget(this, g.x1, g.y1);
                 markTrace(accepted ? TouchTrace.Kind.DISPATCH_ACCEPTED : TouchTrace.Kind.DISPATCH_REJECTED);
-                if (accepted) pendingObservation = before;
+                if (accepted) {
+                    pendingObservation = before;
+                    long timeout=g.swipe ? 2000 : 1500;
+                    pendingRelease=TouchReleaseCheck.begin(before,now,timeout);
+                    armReleaseDeadline(timeout);
+                }
                 report(accepted ? "已向系统提交单个测试手势；请核对页面事件。不会自动执行下一步。" : "未提交：测试区未完整可见、服务不可用或动作已锁定。");
             } catch (IllegalArgumentException error) { report("不能测试：" + error.getMessage()); }
         });
@@ -279,7 +304,10 @@ public final class MainActivity extends Activity {
             runOnUiThread(() -> { if (!isDestroyed()) status.setText(success ? "轨迹快照已写入所选位置；不包含选择文件之后的事件。" : "导出失败；目标文件可能为空或不完整。"); });
         });
     }
-    @Override protected void onDestroy() { pendingTraceExport=null; traceWriter.shutdownNow(); super.onDestroy(); }
+    @Override protected void onDestroy() {
+        if (releaseDeadline!=null) { releaseHandler.removeCallbacks(releaseDeadline); releaseDeadline=null; }
+        pendingTraceExport=null; traceWriter.shutdownNow(); super.onDestroy();
+    }
     @Override protected void onResume() { super.onResume(); visible = true; }
     @Override protected void onPause() {
         visible = false; ProbeService.activityPaused();
@@ -323,8 +351,12 @@ public final class MainActivity extends Activity {
     }
     void probeTimeout() {
         if (isDestroyed()) return;
-        pendingObservation=null; markTrace(TouchTrace.Kind.TIMEOUT_LOCKED);
-        report("测试回调未在期限内有效处理，已锁定本服务后续派发；在途手势可能仍在进行，不能证明系统释放或急停。");
+        TouchReleaseCheck release=pendingRelease;
+        if (release!=null && !release.finished()) {
+            TouchReleaseCheck.Result result=release.timeout(ledger,android.os.SystemClock.uptimeMillis());
+            reportRelease(result,false);
+        }
+        pendingRelease=null; pendingObservation=null; markTrace(TouchTrace.Kind.TIMEOUT_LOCKED);
     }
     void probeCallback(boolean completed, boolean acceptedByGate) {
         if (isDestroyed()) return;
@@ -334,15 +366,65 @@ public final class MainActivity extends Activity {
             return;
         }
         markTrace(completed ? TouchTrace.Kind.CALLBACK_COMPLETED : TouchTrace.Kind.CALLBACK_CANCELLED);
-        TouchObservation snapshot = pendingObservation;
-        pendingObservation = null;
         if (!visible) return;
         String callback = completed ? "系统回调：完成。" : "系统回调：取消，后续派发已锁定。";
-        if (snapshot == null) { report(callback + "没有可用的事件基线。不能判断松手。"); return; }
-        TouchObservation.Result result = snapshot.compare(ledger);
-        String observed = result == TouchObservation.Result.OBSERVED_PAIR ? "本页观察到一对DOWN/UP。"
-                : result == TouchObservation.Result.INCOMPLETE ? "本页事件不完整。" : "本页事件有取消或其他干扰。";
-        report(callback + observed + "不能确认事件来源或系统触点，也不代表急停通过。");
+        TouchReleaseCheck release=pendingRelease;
+        if (release==null) { report(callback+"没有可用的事件基线或判定器，不能判断松手。"); return; }
+        TouchReleaseCheck.Result result=release.callback(completed,ledger,android.os.SystemClock.uptimeMillis());
+        if (!completed || result!=null) {
+            if (!completed || result!=TouchReleaseCheck.Result.COMPLETE_OBSERVED) ProbeService.lockFurtherDispatch();
+            reportRelease(result==null ? TouchReleaseCheck.Result.CANCELLED : result,true);
+        }
+        else report(callback+"等待页面收到最终UP/取消事件；尚未判定松手。");
+    }
+    private void observePendingRelease() {
+        TouchReleaseCheck release=pendingRelease;
+        if (release==null || release.finished()) return;
+        TouchReleaseCheck.Result result=release.observe(ledger,android.os.SystemClock.uptimeMillis());
+        if (result!=null) {
+            if (result!=TouchReleaseCheck.Result.COMPLETE_OBSERVED) ProbeService.lockFurtherDispatch();
+            reportRelease(result,true);
+        }
+    }
+    private void reportRelease(TouchReleaseCheck.Result result,boolean callbackSeen) {
+        if (releaseDeadline!=null) { releaseHandler.removeCallbacks(releaseDeadline); releaseDeadline=null; }
+        markTrace(TouchTrace.Kind.TIMEOUT_LOCKED);
+        pendingRelease=null; pendingObservation=null;
+        String prefix=callbackSeen ? "系统回调已到达；" : "期限内未完成判定；";
+        switch (result) {
+            case COMPLETE_OBSERVED:
+                report(prefix+"系统回调完成，且本页恰好观察到一对DOWN/UP，无取消或异常。仅表示本页证据完整，不证明系统全局触点或自动急停已安全。"); break;
+            case CANCELLED:
+                report(prefix+"系统或页面报告取消/歧义事件；已锁定本服务后续派发，不能判断系统释放。"); break;
+            case INCOMPLETE:
+                report(prefix+"系统回调称完成，但本页未观察到完整的一对DOWN/UP；已锁定，不能判断系统释放。"); break;
+            case CALLBACK_UNAVAILABLE:
+                report(prefix+"本页观察到DOWN/UP，但期限内没有有效系统完成回调；已锁定，不能判断系统释放。"); break;
+            case TIMEOUT:
+                report(prefix+"期限内没有同时取得系统完成回调和完整页面事件，可能仍在按住；已锁定且未确认系统释放。"); break;
+            default:
+                report(prefix+"证据无效或不一致；已锁定，不能判断系统释放。"); break;
+        }
+    }
+    private void armReleaseDeadline(long delayMs) {
+        if (releaseDeadline!=null) releaseHandler.removeCallbacks(releaseDeadline);
+        releaseDeadline=() -> {
+            TouchReleaseCheck release=pendingRelease;
+            if (release!=null && !release.finished()) {
+                TouchReleaseCheck.Result result=release.timeout(ledger,android.os.SystemClock.uptimeMillis());
+                if (result!=TouchReleaseCheck.Result.COMPLETE_OBSERVED) ProbeService.lockFurtherDispatch();
+                reportRelease(result,false);
+            }
+        };
+        try {
+            if (!releaseHandler.postDelayed(releaseDeadline,delayMs)) {
+                ProbeService.lockFurtherDispatch(); releaseDeadline=null;
+                report("无法安排释放证据截止检查，已锁定后续派发；不能判断系统释放。");
+            }
+        } catch (RuntimeException error) {
+            ProbeService.lockFurtherDispatch(); releaseDeadline=null;
+            report("无法安排释放证据截止检查，已锁定后续派发；不能判断系统释放。");
+        }
     }
     void report(String message) { if (visible) status.setText(message); }
 }

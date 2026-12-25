@@ -101,12 +101,15 @@ test('focus loss during a gesture locks further dispatch',()=>{
  assert.match(s,/instance\.gate\.busy\(\)\) instance\.gate\.lock\(\)/);
 });
 test('probe observation reports view evidence only and never controls the coordinator',()=>{
+ const r=read('java/com/paodao/safeprobe/TouchReleaseCheck.java');
  const o=read('java/com/paodao/safeprobe/TouchObservation.java');
  const a=read('java/com/paodao/safeprobe/MainActivity.java');
- assert.match(a,/不能确认事件来源或系统触点/);
+ assert.match(a,/不证明系统全局触点或自动急停已安全/);
  assert.match(o,/ledger\.cancelCount\(\) != cancel/);
  assert.match(o,/ledger\.unknownCount\(\) != unknown/);
  assert.doesNotMatch(o,/dispatchGesture|StepCoordinator|BoundedRunner/);
+ assert.match(r,/baseline\.compare\(ledger\)/); assert.match(r,/callback==Callback\.COMPLETED/);
+ assert.doesNotMatch(r,/dispatchGesture|StepCoordinator|BoundedRunner|android\./);
 });
 test('manual lock blocks future dispatch without claiming to cancel the gesture',()=>{
  const a=read('java/com/paodao/safeprobe/MainActivity.java');
@@ -333,7 +336,8 @@ test('late callbacks are logged without consuming the active observation or unlo
  assert.match(s,/boolean acceptedByGate=service\.gate\.finish\(token,SystemClock\.uptimeMillis\(\)\)/);
  assert.match(s,/if \(acceptedByGate && !completed\) service\.gate\.lock\(\)/);
  assert.match(a,/CALLBACK_IGNORED_COMPLETED/);
- assert.ok(a.indexOf('if (!acceptedByGate)') < a.indexOf('TouchObservation snapshot = pendingObservation'));
+ const callback=a.slice(a.indexOf('void probeCallback('),a.indexOf('private void observePendingRelease()'));
+ assert.ok(callback.indexOf('if (!acceptedByGate)') < callback.indexOf('TouchReleaseCheck release=pendingRelease'));
 });
 test('touch observation validates pointer sets instead of treating stray move as normal',()=>{
  const l=read('java/com/paodao/safeprobe/TouchLedger.java');
@@ -374,6 +378,24 @@ test('single test gesture watchdog only locks and cannot reschedule gestures',()
  assert.match(s,/CALLBACK_TIMEOUT_MS=3000/); assert.match(s,/service\.gate\.timeout\(token\)/);
  assert.match(g,/now>=deadline/); assert.match(g,/if \(locked \|\| token==null \|\| active!=token\) return false/);
  assert.doesNotMatch(s,/scheduleAtFixedRate|continueStroke/);
+});
+test('bounded hold and release evidence remain app-only, deadline-gated and fail closed',()=>{
+ const s=read('java/com/paodao/safeprobe/ProbeService.java');
+ const a=read('java/com/paodao/safeprobe/MainActivity.java');
+ const r=read('java/com/paodao/safeprobe/TouchReleaseCheck.java');
+ const c=read('java/com/paodao/safeprobe/TouchTrace.java');
+ assert.match(s,/HOLD_CALLBACK_TIMEOUT_MS=4500/);
+ assert.match(s,/dispatchOwnTarget\(activity, x, y, x, y, 3000, true,HOLD_CALLBACK_TIMEOUT_MS\)/);
+ assert.match(s,/activity\.isProbeVisible\(\)/);
+ assert.match(s,/visible\.width\(\) != width \|\| visible\.height\(\) != height/);
+ assert.match(a,/在上方测试区原地按住一次（3000毫秒）/);
+ assert.match(a,/TouchReleaseCheck\.begin\(before,now,4500\)/);
+ assert.match(a,/armReleaseDeadline\(4500\)/);
+ assert.match(a,/reportRelease\(result,false\)/);
+ assert.match(a,/result!=TouchReleaseCheck\.Result\.COMPLETE_OBSERVED\) ProbeService\.lockFurtherDispatch/);
+ assert.match(a,/CANCEL不是UP/);
+ assert.match(c,/REQUEST_HOLD/); assert.match(r,/incomplete, cancelled, stale or inconsistent evidence fails closed/);
+ for (const code of [s,a]) assert.doesNotMatch(code,/continueStroke|scheduleAtFixedRate|Thread\.sleep/);
 });
 test('synthetic fault suite stays separate from device action and actual observation',()=>{
  const suite=read('java/com/paodao/safeprobe/OfflineFaultSuite.java');
